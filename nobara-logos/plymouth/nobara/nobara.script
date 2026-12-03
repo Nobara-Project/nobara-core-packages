@@ -3,47 +3,32 @@
 Window.SetBackgroundTopColor (0, 0, 0);
 Window.SetBackgroundBottomColor (0, 0, 0);
 
-scale = 1;
-if (Window.GetHeight () >= 1700)
-  scale = 2;
-size = scale + "x";
-font = "Sans " + (11 * scale);
-small_font = "Sans " + (9 * scale);
 mode = Plymouth.GetMode ();
 status = "normal";
 tick = 0;
 
-center_x = Window.GetX () + Window.GetWidth () / 2;
-center_y = Window.GetY () + Window.GetHeight () / 2;
-# The top left corner of the canvas all the pictures are placed on.
-origin_x = Math.Int (center_x - 734 * scale / 2);
-origin_y = Math.Int (center_y - 300 * scale / 2);
+# The layout. Plymouth can change the screen under a running splash: at boot
+# the GPU driver takes over from SimpleDRM's firmware framebuffer, often at
+# another resolution, and the display the script started on goes away. So the
+# size of everything and where it goes are not fixed when the script starts:
+# layout () works them out for the screen there is, and refresh () calls it
+# again whenever the screen changes. From 1700 pixels high everything is
+# drawn at 2x.
+scale = 0;
+screen.x = -1;
+screen.y = -1;
+screen.width = -1;
+screen.height = -1;
 
-glow.sprite = Sprite (Image ("glow-" + size + ".png"));
-glow.sprite.SetPosition (origin_x, origin_y, 0);
+glow.sprite = Sprite ();
 eye.sprite = Sprite ();
-eye.sprite.SetPosition (origin_x + 103 * scale, origin_y + 136 * scale, 1);
-letters.sprite = Sprite (Image ("letters-" + size + ".png"));
-letters.sprite.SetPosition (origin_x + 84 * scale, origin_y + 84 * scale, 2);
+letters.sprite = Sprite ();
 band.sprite = Sprite ();
 band.sprite.SetOpacity (0);
 
 eye.count = 73;
-for (index = 0; index < eye.count; index++)
-  {
-    eye.image[index] = Image ("eye-" + size + "-" + index + ".png");
-  }
-# At shutdown and reboot also the closing: they follow the open eye.
-if (mode == "shutdown" || mode == "reboot")
-  for (index = 0; index < 55; index++)
-    eye.image[eye.count + index] = Image ("close-" + size + "-" + index + ".png");
 eye.shown = -1;
-
 band.count = 35;
-for (index = 0; index < band.count; index++)
-  {
-    band.image[index] = Image ("band-" + size + "-" + index + ".png");
-  }
 band.x[0] = 0; band.y[0] = 0;
 band.x[1] = 0; band.y[1] = 0;
 band.x[2] = 0; band.y[2] = 0;
@@ -80,6 +65,65 @@ band.x[32] = 0; band.y[32] = 0;
 band.x[33] = 0; band.y[33] = 0;
 band.x[34] = 0; band.y[34] = 0;
 band.shown = -1;
+
+# The pictures at the scale of the screen there is (size: "1x" or "2x").
+fun load_pictures ()
+  {
+    global.glow.image = Image ("glow-" + size + ".png");
+    global.letters.image = Image ("letters-" + size + ".png");
+    glow.sprite.SetImage (glow.image);
+    letters.sprite.SetImage (letters.image);
+    for (index = 0; index < eye.count; index++)
+      global.eye.image[index] = Image ("eye-" + size + "-" + index + ".png");
+    # At shutdown and reboot also the closing: they follow the open eye.
+    if (mode == "shutdown" || mode == "reboot")
+      for (index = 0; index < 55; index++)
+        global.eye.image[eye.count + index] = Image ("close-" + size + "-" + index + ".png");
+    for (index = 0; index < band.count; index++)
+      global.band.image[index] = Image ("band-" + size + "-" + index + ".png");
+    # show_eye () and show_band () put the new pictures up on their next call.
+    global.eye.shown = -2;
+    global.band.shown = -2;
+  }
+
+fun layout ()
+  {
+    global.screen.x = Window.GetX ();
+    global.screen.y = Window.GetY ();
+    global.screen.width = Window.GetWidth ();
+    global.screen.height = Window.GetHeight ();
+    new_scale = 1;
+    if (screen.height >= 1700)
+      new_scale = 2;
+    if (new_scale != scale)
+      {
+        global.scale = new_scale;
+        global.size = scale + "x";
+        global.font = "Sans " + (11 * scale);
+        global.small_font = "Sans " + (9 * scale);
+        load_pictures ();
+      }
+
+    global.center_x = screen.x + screen.width / 2;
+    global.center_y = screen.y + screen.height / 2;
+    # The top left corner of the canvas all the pictures are placed on.
+    global.origin_x = Math.Int (center_x - 734 * scale / 2);
+    global.origin_y = Math.Int (center_y - 300 * scale / 2);
+    glow.sprite.SetPosition (origin_x, origin_y, 0);
+    eye.sprite.SetPosition (origin_x + 103 * scale, origin_y + 136 * scale, 1);
+    letters.sprite.SetPosition (origin_x + 84 * scale, origin_y + 84 * scale, 2);
+    # show_band () places the band on its next call.
+    global.band.shown = -2;
+    place_text ();
+  }
+
+fun screen_changed ()
+  {
+    if (Window.GetWidth () <= 0 || Window.GetHeight () <= 0)
+      return 0;
+    return Window.GetX () != screen.x || Window.GetY () != screen.y
+        || Window.GetWidth () != screen.width || Window.GetHeight () != screen.height;
+  }
 
 # The eye opens only when the machine boots. At shutdown and reboot it is
 # open, and after a moment closes, as the moon wanes: the dark comes in from the
@@ -185,6 +229,8 @@ Plymouth.SetBootProgressFunction (progress_callback);
 
 fun refresh ()
   {
+    if (screen_changed ())
+      layout ();
     global.tick = tick + 1;
     time = tick / 50;
     if (clock.running)
@@ -358,6 +404,37 @@ fun center_text (sprite, image, height_part, layer)
     sprite.SetOpacity (1);
   }
 
+fun draw_line (sprite, text, which_font, brightness, height_part)
+  {
+    center_text (sprite, text_image (text, which_font, brightness), height_part, 10000);
+  }
+
+# The text on the screen, drawn again for a new screen (layout): the status
+# line, the last message, the update lines and the dialog, each as it was
+# (shown or hidden).
+fun place_text ()
+  {
+    if (hint.on)
+      {
+        draw_line (hint.sprite, hint.text, font, 0.72, 0.93);
+        if (opening)
+          hint.sprite.SetOpacity (logo_fade);
+      }
+    if (message.on)
+      {
+        draw_line (message.sprite, message.text, small_font, 0.75, 0.875);
+        if (!message.visible)
+          message.sprite.SetOpacity (0);
+      }
+    if (update.title != "")
+      {
+        draw_line (update.sprite, update.text, font, 0.9, 0.66);
+        draw_line (update.warning, "Do not turn off your computer", small_font, 0.65, 0.70);
+      }
+    if (global.dialog)
+      dialog_place ();
+  }
+
 #----------------------------------------- Password and questions ----------------------
 
 fun scaled (name)
@@ -370,30 +447,79 @@ fun scaled (name)
 
 fun dialog_setup ()
   {
-    local.lock;
-    local.entry;
-
-    lock.image = scaled ("lock.png");
-    entry.image = scaled ("entry.png");
-    middle = Window.GetY () + Window.GetHeight () * 0.78;
-
-    lock.sprite = Sprite (lock.image);
-    lock.x = center_x - (lock.image.GetWidth () + entry.image.GetWidth ()) / 2;
-    lock.y = middle - lock.image.GetHeight () / 2;
-    lock.sprite.SetPosition (lock.x, lock.y, 10001);
-
-    entry.sprite = Sprite (entry.image);
-    entry.x = lock.x + lock.image.GetWidth ();
-    entry.y = middle - entry.image.GetHeight () / 2;
-    entry.sprite.SetPosition (entry.x, entry.y, 10001);
-
-    global.dialog.lock = lock;
-    global.dialog.entry = entry;
-    global.dialog.bullet_image = scaled ("bullet.png");
+    global.dialog.lock.sprite = Sprite ();
+    global.dialog.entry.sprite = Sprite ();
     global.dialog.prompt = Sprite ();
     global.dialog.answer = Sprite ();
     global.dialog.caps = Sprite ();
     global.dialog.caps_shown = 0;
+    global.dialog.answer_set = 0;
+    global.dialog.scale = 0;
+    dialog_place ();
+  }
+
+fun place_bullet (index)
+  {
+    global.dialog.bullet[index].x = dialog.entry.x + 8 * scale + index * dialog.bullet_image.GetWidth ();
+    global.dialog.bullet[index].y = dialog.entry.y + dialog.entry.image.GetHeight () / 2 - dialog.bullet_image.GetHeight () / 2;
+    dialog.bullet[index].sprite.SetPosition (dialog.bullet[index].x, dialog.bullet[index].y, 10002);
+  }
+
+fun draw_prompt ()
+  {
+    image = text_image (dialog.prompt_text, font, 0.85);
+    dialog.prompt.SetImage (image);
+    dialog.prompt.SetPosition (center_x - image.GetWidth () / 2,
+                               dialog.entry.y - image.GetHeight () - 12 * scale, 10001);
+  }
+
+fun draw_answer ()
+  {
+    image = text_image (dialog.answer_text, font, 1);
+    dialog.answer.SetImage (image);
+    dialog.answer.SetPosition (dialog.entry.x + 8 * scale,
+                               dialog.entry.y + dialog.entry.image.GetHeight () / 2 - image.GetHeight () / 2, 10002);
+  }
+
+fun draw_caps ()
+  {
+    image = text_image ("Caps Lock is on", small_font, 0.7);
+    dialog.caps.SetImage (image);
+    dialog.caps.SetPosition (center_x - image.GetWidth () / 2,
+                             dialog.entry.y + dialog.entry.image.GetHeight () + 12 * scale, 10001);
+  }
+
+# Where the dialog goes on the screen there is, with its pictures at that
+# screen's scale; layout () calls it again for a new screen. Shown or hidden,
+# each part stays as it was.
+fun dialog_place ()
+  {
+    if (dialog.scale != scale)
+      {
+        global.dialog.scale = scale;
+        global.dialog.lock.image = scaled ("lock.png");
+        global.dialog.entry.image = scaled ("entry.png");
+        global.dialog.bullet_image = scaled ("bullet.png");
+        dialog.lock.sprite.SetImage (dialog.lock.image);
+        dialog.entry.sprite.SetImage (dialog.entry.image);
+        for (index = 0; dialog.bullet[index]; index++)
+          dialog.bullet[index].sprite.SetImage (dialog.bullet_image);
+      }
+    middle = Window.GetY () + Window.GetHeight () * 0.78;
+    global.dialog.lock.x = center_x - (dialog.lock.image.GetWidth () + dialog.entry.image.GetWidth ()) / 2;
+    global.dialog.lock.y = middle - dialog.lock.image.GetHeight () / 2;
+    dialog.lock.sprite.SetPosition (dialog.lock.x, dialog.lock.y, 10001);
+    global.dialog.entry.x = dialog.lock.x + dialog.lock.image.GetWidth ();
+    global.dialog.entry.y = middle - dialog.entry.image.GetHeight () / 2;
+    dialog.entry.sprite.SetPosition (dialog.entry.x, dialog.entry.y, 10001);
+    for (index = 0; dialog.bullet[index]; index++)
+      place_bullet (index);
+    if (dialog.prompt_text)
+      draw_prompt ();
+    if (dialog.answer_set)
+      draw_answer ();
+    if (dialog.caps_shown)
+      draw_caps ();
   }
 
 fun dialog_opacity (opacity)
@@ -425,11 +551,8 @@ fun dialog_prompt (prompt)
       {
         if (prompt != dialog.prompt_text)
           {
-            image = text_image (prompt, font, 0.85);
-            dialog.prompt.SetImage (image);
-            dialog.prompt.SetPosition (center_x - image.GetWidth () / 2,
-                                       dialog.entry.y - image.GetHeight () - 12 * scale, 10001);
             global.dialog.prompt_text = prompt;
+            draw_prompt ();
           }
       }
     else
@@ -460,10 +583,7 @@ fun caps_lock_warning ()
     on = Plymouth.GetCapslockState ();
     if (on && !dialog.caps_shown)
       {
-        image = text_image ("Caps Lock is on", small_font, 0.7);
-        dialog.caps.SetImage (image);
-        dialog.caps.SetPosition (center_x - image.GetWidth () / 2,
-                                 dialog.entry.y + dialog.entry.image.GetHeight () + 12 * scale, 10001);
+        draw_caps ();
         dialog.caps.SetOpacity (1);
         global.dialog.caps_shown = 1;
       }
@@ -490,9 +610,7 @@ fun display_password_callback (prompt, bullets)
         if (!dialog.bullet[index])
           {
             dialog.bullet[index].sprite = Sprite (dialog.bullet_image);
-            dialog.bullet[index].x = dialog.entry.x + 8 * scale + index * dialog.bullet_image.GetWidth ();
-            dialog.bullet[index].y = dialog.entry.y + dialog.entry.image.GetHeight () / 2 - dialog.bullet_image.GetHeight () / 2;
-            dialog.bullet[index].sprite.SetPosition (dialog.bullet[index].x, dialog.bullet[index].y, 10002);
+            place_bullet (index);
           }
         # No more dots than the box can hold.
         if (index < bullets && dialog.bullet[index].x + dialog.bullet_image.GetWidth () < dialog.entry.x + dialog.entry.image.GetWidth ())
@@ -510,10 +628,9 @@ fun display_question_callback (prompt, entry)
       {
         dialog.bullet[index].sprite.SetOpacity (0);
       }
-    image = text_image (entry, font, 1);
-    dialog.answer.SetImage (image);
-    dialog.answer.SetPosition (dialog.entry.x + 8 * scale,
-                               dialog.entry.y + dialog.entry.image.GetHeight () / 2 - image.GetHeight () / 2, 10002);
+    global.dialog.answer_text = entry;
+    global.dialog.answer_set = 1;
+    draw_answer ();
     dialog.answer.SetOpacity (1);
   }
 
@@ -526,16 +643,24 @@ Plymouth.SetDisplayQuestionFunction (display_question_callback);
 message.sprite = Sprite ();
 # The update modes show only their own two lines (below), not the updater's
 # stage messages.
-message.shown = !(mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade" || mode == "system-reset");
+message.in_mode = !(mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade" || mode == "system-reset");
+message.on = 0;
+message.visible = 0;
 
 fun display_message_callback (text)
   {
-    if (message.shown)
-      center_text (message.sprite, text_image (text, small_font, 0.75), 0.875, 10000);
+    if (message.in_mode)
+      {
+        global.message.text = text;
+        global.message.on = 1;
+        global.message.visible = 1;
+        draw_line (message.sprite, text, small_font, 0.75, 0.875);
+      }
   }
 
 fun hide_message_callback (text)
   {
+    global.message.visible = 0;
     message.sprite.SetOpacity (0);
   }
 
@@ -560,14 +685,16 @@ if (update.title != "")
   {
     update.sprite = Sprite ();
     update.warning = Sprite ();
-    center_text (update.sprite, text_image (update.title + "...", font, 0.9), 0.66, 10000);
-    center_text (update.warning, text_image ("Do not turn off your computer", small_font, 0.65), 0.70, 10000);
+    update.text = update.title + "...";
   }
 
 fun system_update_callback (progress)
   {
     if (update.title != "")
-      center_text (update.sprite, text_image (update.title + "... " + progress + "%", font, 0.9), 0.66, 10000);
+      {
+        global.update.text = update.title + "... " + progress + "%";
+        draw_line (update.sprite, update.text, font, 0.9, 0.66);
+      }
   }
 
 Plymouth.SetSystemUpdateFunction (system_update_callback);
@@ -586,10 +713,15 @@ hint.status["firmware-upgrade"] = "Upgrading firmware";
 hint.status["system-reset"] = "Resetting";
 hint.status["shutdown"] = "Shutting down";
 hint.status["reboot"] = "Restarting";
+hint.on = 0;
 if (hint.status[mode])
   {
     hint.sprite = Sprite ();
-    center_text (hint.sprite, text_image (hint.status[mode] + ". Press [Esc] to view status output.", font, 0.72), 0.93, 10000);
-    if (opening)
-      hint.sprite.SetOpacity (logo_fade);
+    hint.text = hint.status[mode] + ". Press [Esc] to view status output.";
+    hint.on = 1;
   }
+
+#----------------------------------------- Start ---------------------------------------
+# Everything in its place on the screen there is now (refresh () does it
+# again when the screen changes).
+layout ();
