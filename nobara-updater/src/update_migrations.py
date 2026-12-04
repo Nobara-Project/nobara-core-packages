@@ -7,11 +7,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+import os
 from pathlib import Path
 
-from .update_codecs import CODEC_REPLACEMENTS, CODEC_MULTILIB, CODEC_NATIVE
 
 LOG = logging.getLogger(__name__)
+# Migrations name packages as on x86_64, with i686 multilib. native_arch()
+# maps them to the running architecture, which has no 32-bit multilib.
+MACHINE = os.uname().machine
 BGRT_FILES = {
     "plymouth-theme-spinner": "/usr/share/plymouth/themes/bgrt/bgrt.plymouth",
     "plymouth-plugin-two-step": "/usr/lib64/plymouth/two-step.so",
@@ -128,15 +131,6 @@ def plan_migrations(installed: list[dict], *, product: str = "", nvidia_closed: 
         plan.hooks.append("nvidia-closed" if nvidia_closed else "nvidia")
     if not any(name.startswith("mesa-vulkan-drivers") for name in names):
         plan.install.update({"mesa-vulkan-drivers.x86_64", "mesa-vulkan-drivers.i686"})
-    # Preserve the selected codec family; replace conflicting providers in
-    # the same goal. Do not infer that a missing i686 package is installed.
-    freeworld = "mesa-libgallium-freeworld" in names or "mesa-va-drivers-freeworld" in names
-    if freeworld:
-        for family in ("mesa-libgallium", "mesa-va-drivers"):
-            for arch in ("x86_64", "i686"):
-                if f"{family}.{arch}" in specs:
-                    plan.remove.add(f"{family}.{arch}")
-                    plan.install.add(f"{family}-freeworld.{arch}")
     if any("fsync" in p.get("version", "") or "fsync" in p.get("release", "") for p in installed if p["name"] == "kernel"):
         plan.install.add("kernel")
     # ROCm packages with surviving names are handled by distro-sync. Only
@@ -272,10 +266,15 @@ def add_plymouth_migration(plan: MigrationPlan, installed: list[dict], *,
                 plan.install.add(package)
     hook = None
     if is_htpc(names):
+        # The SteamOS theme is a script theme and draws its status text (the
+        # update progress) with the label plugin.
+        plugins = {"plymouth-plugin-script", "plymouth-plugin-label"} - names
+        plan.install.update(plugins)
         if current_theme != "steamos":
-            if "plymouth-plugin-script" not in names:
-                plan.install.add("plymouth-plugin-script")
             hook = "plymouth-steamos"
+        elif plugins:
+            # Plymouth runs from the initramfs: rebuild it with the plugins.
+            hook = "plymouth-rebuild"
     elif not nobara_theme_migrated(root):
         theme = configured_plymouth_theme(root) if current_theme is None else current_theme
         # Only the old default (chosen or by default) moves, and only when the
@@ -292,19 +291,13 @@ def add_plymouth_migration(plan: MigrationPlan, installed: list[dict], *,
     return repairs
 
 
-def add_codec_migration(plan: MigrationPlan, installed: list[dict]) -> None:
-    specs = {f'{pkg["name"]}.{pkg["arch"]}' for pkg in installed}
-    names = {pkg["name"] for pkg in installed}
-    for old, new in CODEC_REPLACEMENTS.items():
-        for arch in ("x86_64", "i686"):
-            if f"{old}.{arch}" in specs:
-                plan.remove.add(f"{old}.{arch}")
-                plan.install.discard(f"{old}.{arch}")
-                plan.install.add(f"{new}.{arch}")
-    for name in CODEC_MULTILIB:
-        plan.install.update({f"{name}.x86_64", f"{name}.i686"})
-    if not any(name.startswith("mesa-vulkan-drivers") for name in names):
-        plan.install.difference_update({"mesa-vulkan-drivers.x86_64", "mesa-vulkan-drivers.i686"})
-        plan.install.update({"mesa-vulkan-drivers-freeworld.x86_64", "mesa-vulkan-drivers-freeworld.i686"})
-    plan.install.update(name if name == "pipewire-codec-aptx" else name + ".x86_64" for name in CODEC_NATIVE)
-    plan.hooks.append("enable-codecs")
+def native_arch(plan: MigrationPlan, machine: str = MACHINE) -> None:
+    """Map x86_64 package specs to this machine and drop i686 multilib off x86_64."""
+    if machine == "x86_64":
+        return
+    def convert(specs):
+        return {spec[:-len("x86_64")] + machine if spec.endswith(".x86_64") else spec
+                for spec in specs if not spec.endswith(".i686")}
+    plan.install, plan.remove = convert(plan.install), convert(plan.remove)
+
+

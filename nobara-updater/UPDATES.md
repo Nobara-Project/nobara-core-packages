@@ -164,17 +164,16 @@ no longer offer, the updater can retire it while synchronizing the DNF packages
 in the same offline transaction. A matching repository build is used when
 available. This also applies to a locally installed plugin. Dependent applications
 cannot be removed automatically. Nobara Updater's services provide their own
-shutdown inhibition; this compatibility fixup does not remove the actions
-plugin used for codec protection or other DNF plugins.
+shutdown inhibition; this compatibility fixup does not remove other DNF
+plugins.
 
 For older installations still using the retired PikaOS media URL ending in
 `/nobara/media`, preparation uses the current `/nobara/media/$basearch/`
 endpoint. The old URL continues to serve an outdated package set. This migration
 preserves repository priorities, signature checks, exclusions, and custom
 mirrors. Configuration changes are saved after installation, rather than while
-checking or downloading updates. A disabled codec repository remains disabled
-unless the existing codec opt-in rules or an explicit Codec Wizard request
-enable it.
+checking or downloading updates. A disabled media repository is enabled, because
+it provides Nobara's default codec packages (see [Media codecs](#media-codecs)).
 
 Before preparing a transaction, it checks that the current RPM database is
 readable and valid. If an installed package has missing dependencies, the updater
@@ -184,8 +183,7 @@ using the enabled repositories and their priorities, including the correct
 protected; repairing their dependencies does not authorize replacing them.
 Dependencies already satisfied by packages being kept or installed are not
 requested again. For example, repairing an application's missing dependency
-does not force a switch away from codec providers already selected by the
-Codec Wizard fixups. The log identifies requirements still needing repair.
+does not force a switch away from providers already installed. The log identifies requirements still needing repair.
 
 Before staging, it checks the complete proposed package set, including unchanged
 and excluded packages, for missing dependencies, conflicts, and duplicate
@@ -567,47 +565,19 @@ Once confirmation retires the snapshot, it is no longer available to undo
 a problem discovered later. A future offline update creates fresh recovery
 data when the system layout supports it.
 
-## Media codec protection
+## Media codecs
 
-Nobara manages the media packages detected or installed by its Codec Wizard.
-DNF5 and DNF App Center block manual removals, provider swaps, downgrades,
-and reinstalls of these packages and their installed required dependencies.
-New codec providers must also be installed through the wizard. Ordinary
-upgrades of the same package and architecture remain allowed.
+Nobara's default packages include full media codec support. FFmpeg, Mesa,
+GStreamer's bad plugins, libheif and VLC are built with all codecs, and those
+builds replace Fedora's `-free` packages and Nobara's former `-freeworld`
+variants through RPM Obsoletes during a normal update. There is no separate
+codec installer and no opt-in.
 
-Protection applies to the installed codec family before running the wizard
-and to its replacements afterward, including required dependencies and
-32-bit packages. The check uses the current installed package database for
-every transaction, so no manual refresh or reboot is needed to protect the
-new packages.
-
-Mesa Vulkan driver selection remains available through **Nobara Driver
-Manager**. The `mesa-vulkan-drivers`, `mesa-vulkan-drivers-freeworld`,
-`mesa-vulkan-drivers-git`, and `mesa-vulkan-drivers-git-freeworld` packages are
-excluded from codec protection, including their 32-bit variants and dependencies
-used only by those drivers. Shared dependencies required by protected media
-packages remain protected, as do Mesa's VA-API and Gallium codec packages.
-The Codec Wizard can still select its usual freeworld Vulkan variants.
-
-Applications that bundle private copies of system libraries are not
-protected either. Browsers such as Opera, Opera GX and Helium ship their own
-`libvulkan.so.1` or `libEGL.so` and advertise them as RPM provides. When a
-protected package needs a library that several packages provide, only the
-packages that install it where the dynamic linker looks (`/usr/lib64`,
-`/usr/lib`, `/lib64`, `/lib` and the directories listed in
-`/etc/ld.so.conf.d`) are protected, so these applications can be removed
-normally. If no provider has such a system copy, all of them stay protected.
-The optional `helium-bin` browser and its browser-only dependencies are also
-excluded by name. Shared system codec dependencies remain protected.
-
-Use the **Codec Wizard** or `nobara-sync install-codecs` to change the codec
-family. System updates through `nobara-sync cli` can also perform Nobara's
-managed replacements. A blocked manual transaction lists the affected
-packages and points to these tools.
-
-This is protection against accidental package changes through DNF5 and its
-App Center integration. It is not a restriction on administrators using RPM
-directly or deliberately disabling DNF plugins.
+These builds come from the Nobara media repository
+(`nobara-pikaos-additional`). If it is disabled, preparation enables it for the
+update and saves `enabled=1` after installation, as with the media endpoint
+migration above. Mesa Vulkan driver selection remains available through
+**Nobara Driver Manager**.
 
 ## Scope of this guide
 
@@ -627,7 +597,7 @@ start an update. Updating a single package from the Updates page uses the same
 Nobara updater as updating a selection.
 
 On Nobara, App Center sends the selection to `nobara-sync`; it does not install
-packages one at a time. Nobara's repository priorities, codec handling, fixups,
+packages one at a time. Nobara's repository priorities, fixups,
 transaction checks, and live/offline decisions still apply to one resolved
 transaction. Required dependencies and fixups can add
 packages you did not select. Updater and `drm-awaiter` prerequisite upgrades still

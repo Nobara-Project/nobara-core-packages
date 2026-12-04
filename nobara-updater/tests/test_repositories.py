@@ -70,12 +70,22 @@ class RepositoryMigrationTests(unittest.TestCase):
         self.assertTrue(config.get_pkg_gpgcheck_option().get_value())
         self.assertEqual(self.path.read_bytes(), before)
 
-    def test_disabled_repo_stays_disabled_and_does_not_trigger_migration(self):
+    def test_disabled_repo_is_enabled_for_the_default_codecs_without_writing_configuration(self):
         self.definition(enabled=False)
+        before = self.path.read_bytes()
         base = self.prepare_base()
         self.addCleanup(base.unlock_system_repo)
-        self.assertFalse(base.nobara_migrate_media)
-        self.assertFalse(base.nobara_codecs)
+        self.assertTrue(base.nobara_enable_media)
+        # Enabled for this update, so the retired endpoint is migrated as well.
+        self.assertTrue(base.nobara_migrate_media)
+        self.assertTrue(next(iter(repo_api.RepoQuery(base))).get_config().get_enabled_option().get_value())
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_other_disabled_repositories_stay_disabled(self):
+        self.definition(enabled=False, repo_id="nobara-other")
+        base = self.prepare_base()
+        self.addCleanup(base.unlock_system_repo)
+        self.assertFalse(base.nobara_enable_media)
         self.assertFalse(next(iter(repo_api.RepoQuery(base))).get_config().get_enabled_option().get_value())
 
     def test_custom_and_current_urls_are_preserved(self):

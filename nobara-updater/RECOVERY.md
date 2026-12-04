@@ -278,8 +278,8 @@ not a stale process lock, and bypassing it cannot make the old plan safe.
   repository version, or replace them through RPM Obsoletes. A custom build
   with the same version as the repository is not automatically reinstalled.
   A local-only package is not removed merely because no repository provides it.
-  Repository priorities, explicit exclusions/versionlocks, codec protections,
-  and normal dependency/removal checks still apply.
+  Repository priorities, explicit exclusions/versionlocks, and normal
+  dependency/removal checks still apply.
 - **Third-party repository packages remain eligible for replacement.**
   Repository priorities and dependencies determine whether a Nobara build
   replaces them. A newer version alone does not override repository

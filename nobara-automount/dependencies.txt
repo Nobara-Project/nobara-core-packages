@@ -1,24 +1,21 @@
-Requires: system-release
-Requires: python
-Requires: python3
-Requires: python3-gobject
-Requires: python3-psutil
-Requires: python3-requests
-Requires: python3-dnf
-Requires: python3-libdnf5
-Requires: python3-packaging
-Requires: python3-dasbus
-Requires: python3-cairo
-Requires: python3-pillow
-Requires: python3-evdev
-Requires: systemd
-Requires: fuse
-Requires: ntfs-3g
-Requires: glib2
-Requires: gtk3
+# nobara-automount 2.0 (Rust / GTK4 / udisks2) build and runtime dependencies.
+# Mirrors the spec at rpm-sources/baseos/nobara-automount/nobara-automount.spec.
+
+# Build
+BuildRequires: cargo
+BuildRequires: rust
+BuildRequires: gcc
+BuildRequires: make
+BuildRequires: pkgconf-pkg-config
+BuildRequires: gtk4-devel
+BuildRequires: libadwaita-devel
+BuildRequires: glib2-devel
+
+# Runtime
+Requires: udisks2
 Requires: gtk4
 Requires: libadwaita
-Requires: adw-gtk3-theme
-Requires: rpm
+Requires: ntfs-3g
+Requires: polkit
 Requires: systemd
 Requires: util-linux

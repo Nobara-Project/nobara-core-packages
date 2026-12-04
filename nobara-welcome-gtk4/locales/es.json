@@ -18,8 +18,6 @@
     "launch-label": "Iniciar",
     "update-nobara-title": "Actualizar el sistema",
     "update-nobara-subtitle": "Actualiza todas las aplicaciones y paquetes del sistema.",
-    "open-codec-wizard-title": "Instalar paquetes de códecs multimedia",
-    "open-codec-wizard-subtitle": "Instala los paquetes de códecs necesarios para reproducir, codificar y decodificar vídeo.",
     "open-driver-manager-title": "Abrir el gestor de controladores",
     "open-driver-manager-subtitle": "Una utilidad para instalar diversos controladores, como los controladores propietarios de NVIDIA®, que aumentan considerablemente el rendimiento de sus tarjetas, además de microcódigo para procesadores, entre otros.",
     "open-drive-mount-manager-title": "Abrir el gestor de montaje de unidades",

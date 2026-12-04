@@ -18,8 +18,6 @@
     "launch-label": "起動",
     "update-nobara-title": "システムを更新",
     "update-nobara-subtitle": "すべてのアプリケーションとシステムパッケージを更新します。",
-    "open-codec-wizard-title": "メディアコーデックをインストール",
-    "open-codec-wizard-subtitle": "動画の再生、エンコード、デコードに必要なメディアコーデックをインストールします。",
     "open-driver-manager-title": "ドライバーマネージャーを開く",
     "open-driver-manager-subtitle": "NVIDIA カードの性能を大幅に向上させるプロプライエタリな NVIDIA® ドライバーや、CPU のマイクロコードなど、さまざまなドライバーをインストールするユーティリティです。",
     "open-drive-mount-manager-title": "ドライブマウントマネージャーを開く",

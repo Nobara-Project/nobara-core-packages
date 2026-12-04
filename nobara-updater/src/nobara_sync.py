@@ -18,7 +18,7 @@ from nobara_updater.update_state import STATE_DIR, UpdateError, in_installer_roo
 
 LOG = logging.getLogger("nobara-sync")
 RESULT_PREFIX = "NOBARA_UPDATE_RESULT "
-COMMANDS = {"cli", "prepare-update", "install-updates", "install-fixups", "install-codecs",
+COMMANDS = {"cli", "prepare-update", "install-updates", "install-fixups",
             "repair", "check-updates", "check-repos", "update-status", "schedule-update",
             "cancel-update", "reboot", "recovery-report", "retry-update", "retry-recovery", "confirm-update", "abandon-recovery", "clean-update-cache"}
 
@@ -35,7 +35,6 @@ def parse_args(argv=None):
         "prepare-update": "Download and validate an update without scheduling it.",
         "install-updates": "Update packages and Flatpaks; stage core updates for restart.",
         "install-fixups": "Update packages including known package migrations.",
-        "install-codecs": "Update packages including optional media codecs; restart if required.",
         "repair": "Prepare a distro-sync and migrations; install now or at restart as required.",
         "check-updates": "Check package updates without installing anything.",
         "check-repos": "Refresh and validate enabled repository metadata.",
@@ -57,6 +56,10 @@ def parse_args(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         args = ["cli"]
+    elif args[0] == "install-codecs":
+        # Not a username: say what replaced the removed Codec Wizard command.
+        parser.error("install-codecs has been removed. Media codecs are part of Nobara's default "
+                     "packages and are installed by normal updates: run nobara-sync cli.")
     elif args[0] not in COMMANDS and args[0] not in {"-h", "--help"}:
         # Preserve the historical `nobara-sync username --all` spelling.
         args.insert(0, "cli")
@@ -172,12 +175,11 @@ def dispatch(args):
         if getattr(args, "packages", None):
             raise UpdateError("Selected updates are unavailable in the installer target; use a complete update.")
         if args.command == "prepare-update":
-            raise UpdateError("Use cli or install-codecs to finish installation inside the target root.")
+            raise UpdateError("Use cli to finish installation inside the target root.")
         if args.command == "cli" and args.all:
             raise UpdateError("User Flatpak updates are unavailable in the installer target. Use cli without --all.")
-        action = "installer-codecs" if args.command == "install-codecs" else "installer-update"
         LOG.info("Installing into the target root. No live-session service or reboot will be requested.")
-        run(["/usr/libexec/nobara-update-worker", action])
+        run(["/usr/libexec/nobara-update-worker", "installer-update"])
         print(RESULT_PREFIX + json.dumps(result_message(read_state())), flush=True)
         return True
     user = original_user(getattr(args, "username", None))
@@ -186,7 +188,7 @@ def dispatch(args):
         options["packages"] = args.packages
     if getattr(args, "progress", False):
         options["progress"] = True
-    if not prepare_update(LOG, codecs=args.command == "install-codecs", **options):
+    if not prepare_update(LOG, **options):
         return False
     if args.command != "prepare-update":
         state = read_state()

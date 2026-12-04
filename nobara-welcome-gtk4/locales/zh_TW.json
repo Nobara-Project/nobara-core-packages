@@ -18,8 +18,6 @@
     "launch-label": "啟動",
     "update-nobara-title": "更新系統",
     "update-nobara-subtitle": "更新所有應用程式與系統套件。",
-    "open-codec-wizard-title": "安裝媒體編解碼器套件",
-    "open-codec-wizard-subtitle": "安裝視訊播放、編碼與解碼所需的媒體編解碼器套件。",
     "open-driver-manager-title": "開啟驅動程式管理員",
     "open-driver-manager-subtitle": "用於安裝各種驅動程式的工具，包括可大幅提升 NVIDIA 顯示卡效能的專有 NVIDIA® 驅動程式、CPU 微碼等。",
     "open-drive-mount-manager-title": "開啟磁碟掛載管理員",

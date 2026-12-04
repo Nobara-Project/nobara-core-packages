@@ -157,14 +157,16 @@ class WorkerOrderingTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_every_prepare_entrypoint_restarts_worker_before_planning(self):
-        for action in ("prepare", "prepare-codecs", "installer-update", "installer-codecs"):
+        # The Codec Wizard's actions are accepted from an older updater's services.
+        for action, current in (("prepare", "prepare"), ("installer-update", "installer-update"),
+                                ("prepare-codecs", "prepare"), ("installer-codecs", "installer-update")):
             with self.subTest(action=action), patch.object(self.worker.sys, "argv", ["worker", action]), \
                  patch.object(backend, "upgrade_early") as upgrade, patch.object(self.worker.os, "execv") as restart, \
                  patch.object(backend, "prepare") as prepare, patch.object(backend, "install_in_target") as install:
                 self.assertEqual(self.worker.main(), 0)
                 upgrade.assert_called_once_with(installer=action.startswith("installer-"))
                 self.assertEqual(restart.call_args.args[1], ["/usr/bin/python3", "-I",
-                    "/usr/libexec/nobara-update-worker", action, "--early-upgrade-complete"])
+                    "/usr/libexec/nobara-update-worker", current, "--early-upgrade-complete"])
                 prepare.assert_not_called()
                 install.assert_not_called()
 

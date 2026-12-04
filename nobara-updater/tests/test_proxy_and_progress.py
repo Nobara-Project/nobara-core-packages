@@ -138,20 +138,20 @@ class ServiceHandoverTests(unittest.TestCase):
         self.assertEqual(len(identifier), 32)
         return self.proxies / (identifier + ".json")
 
-    def test_full_selected_and_codec_requests_preserve_private_proxy_and_selection(self):
-        for packages, codecs in ((None, False), (["editor"], False), (None, True)):
-            with self.subTest(packages=packages, codecs=codecs):
+    def test_full_and_selected_requests_preserve_private_proxy_and_selection(self):
+        for packages in (None, ["editor"]):
+            with self.subTest(packages=packages):
                 def run(service, logger, success, **kwargs):
                     path = self.handover(service)
                     self.assertEqual(json.loads(path.read_text()), {"https_proxy": "http://user:secret@proxy.example:3128"})
                     self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
                     self.assertEqual(state.read_request(path.stem, self.directory), packages)
-                    self.assertEqual("-codecs@" in service, codecs)
+                    self.assertTrue(service.startswith("nobara-updater-prepare@"))
                     return True
                 with patch.dict(os.environ, https_proxy="http://user:secret@proxy.example:3128"), \
                      patch.object(client, "run_service", side_effect=run):
-                    self.assertTrue(client.prepare_update(logging.getLogger(), packages=packages, codecs=codecs))
+                    self.assertTrue(client.prepare_update(logging.getLogger(), packages=packages))
                 self.assertFalse(list(self.proxies.iterdir()))
 
     def test_no_proxy_uses_existing_service_and_never_reads_stale_other_request(self):

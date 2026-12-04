@@ -53,7 +53,7 @@ def configure_fixture_base(root, repos, job, release="44", **kwargs):
 
     def target_inventory(command, **options):
         # configure_base normally runs inside the real target root. Redirect
-        # its RPM inventory query too; never opt in based on host codecs.
+        # its RPM inventory query too; never inspect host packages.
         if command[:2] != ["rpm", "-qa"]:
             raise AssertionError(f"Unexpected setup subprocess: {command}")
         return native_run(["rpm", "--root", str(root), *command[1:]], **options)
@@ -82,7 +82,7 @@ class BaseConfigurationTests(unittest.TestCase):
         self.assertTrue(base.get_config().get_pkg_gpgcheck_option().get_value())
         self.assertTrue(base.get_config().get_localpkg_gpgcheck_option().get_value())
         self.assertEqual(planner.installed_inventory(base), [])
-        self.assertFalse(base.nobara_codecs)
+        self.assertFalse(base.nobara_enable_media)
 
     def test_lock_excludes_other_processes_without_waiting_and_can_be_released(self):
         base = configure_fixture_base(self.root, self.repos, self.job)

@@ -1,45 +1,38 @@
-BIN_DIR := $(DESTDIR)/usr/bin
-DESKTOP_DIR := $(DESTDIR)/usr/share/applications
-POLKIT_DIR := $(DESTDIR)/usr/share/polkit-1/actions
-LIBEXEC_DIR := $(DESTDIR)/usr/libexec
-SERVICE_DIR := $(DESTDIR)/usr/lib/systemd/system
-LICENSE_DIR := $(DESTDIR)/usr/share/licenses/nobara-automount
+# nobara-automount — build/install the Rust (gtk4 + udisks2) drive mount manager.
+#
+# The spec calls `make build` in %build and `make install DESTDIR=%{buildroot}`
+# in %install, mirroring the previous Makefile's entry points.
 
-.PHONY: all install symlinks clean
+DESTDIR ?=
+PREFIX ?= /usr
+BINDIR := $(DESTDIR)$(PREFIX)/bin
+DESKTOPDIR := $(DESTDIR)$(PREFIX)/share/applications
+LICENSEDIR := $(DESTDIR)$(PREFIX)/share/licenses/nobara-automount
+POLKITRULESDIR := $(DESTDIR)$(PREFIX)/share/polkit-1/rules.d
 
-all: install symlinks
+CARGO ?= cargo
+# --locked: build exactly the committed Cargo.lock (reproducible).
+# --offline is added by the spec when building against vendored crates.
+CARGO_FLAGS ?= --release --locked
+
+BIN := target/release/nobara-drive-mount-manager
+
+.PHONY: all build install clean
+
+all: build
+
+build:
+	$(CARGO) build $(CARGO_FLAGS)
 
 install:
-	@echo "Installing desktop file to $(DESKTOP_DIR)"
-	mkdir -p $(DESKTOP_DIR)
-	install -m 644 data/nobara-drive-mount-manager.desktop $(DESKTOP_DIR)/nobara-drive-mount-manager.desktop
-
-	@echo "Installing automount polkit files to $(POLKIT_DIR)"
-	mkdir -p $(POLKIT_DIR)
-	install -m 644 data/nobara-automount/usr/share/polkit-1/actions/org.nobaraproject.automount.policy $(POLKIT_DIR)/org.nobaraproject.automount.policy
-
-	@echo "Installing automount libexec files to $(LIBEXEC_DIR)"
-	mkdir -p $(LIBEXEC_DIR)
-	install -m 755 data/nobara-automount/usr/libexec/nobara-automount $(LIBEXEC_DIR)/nobara-automount
-
-	@echo "Installing automount service unit files to $(SERVICE_DIR)"
-	mkdir -p $(SERVICE_DIR)
-	install -m 755 data/nobara-automount/usr/lib/systemd/system/nobara-automount@.service $(SERVICE_DIR)/nobara-automount@.service
-
-	@echo "Installing license file to $(LICENSE_DIR)"
-	mkdir -p $(LICENSE_DIR)
-	install -m 644 licenses/LICENSE $(LICENSE_DIR)/LICENSE
-
-	@echo "Drive mount manager executable file to $(BIN_DIR)"
-	mkdir -p $(BIN_DIR)
-	install -m 755 src/nobara_drive_mount_manager.py $(BIN_DIR)/nobara-drive-mount-manager
+	install -d $(BINDIR)
+	install -m 0755 $(BIN) $(BINDIR)/nobara-drive-mount-manager
+	install -d $(DESKTOPDIR)
+	install -m 0644 data/nobara-drive-mount-manager.desktop $(DESKTOPDIR)/nobara-drive-mount-manager.desktop
+	install -d $(LICENSEDIR)
+	install -m 0644 licenses/LICENSE $(LICENSEDIR)/LICENSE
+	install -d $(POLKITRULESDIR)
+	install -m 0644 data/nobara-automount/usr/share/polkit-1/rules.d/60-nobara-automount.rules $(POLKITRULESDIR)/60-nobara-automount.rules
 
 clean:
-	@echo "Cleaning up installed files and symlinks"
-	rm -rf $(TARGET_DIR)
-	rm -rf $(BIN_DIR)
-	rm -rf $(DESKTOP_DIR)
-	rm -rf $(POLKIT_DIR)
-	rm -rf $(LIBEXEC_DIR)
-	rm -rf $(SERVICE_DIR)
-	rm -rf $(LICENSE_DIR)
+	$(CARGO) clean

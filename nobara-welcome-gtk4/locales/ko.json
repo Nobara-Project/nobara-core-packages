@@ -18,8 +18,6 @@
     "launch-label": "실행",
     "update-nobara-title": "시스템 업데이트",
     "update-nobara-subtitle": "모든 애플리케이션과 시스템 패키지를 업데이트합니다.",
-    "open-codec-wizard-title": "미디어 코덱 패키지 설치",
-    "open-codec-wizard-subtitle": "비디오 재생, 인코딩 및 디코딩에 필요한 미디어 코덱 패키지를 설치합니다.",
     "open-driver-manager-title": "드라이버 관리자 열기",
     "open-driver-manager-subtitle": "NVIDIA 카드의 성능을 크게 향상하는 독점 NVIDIA® 드라이버와 CPU 마이크로코드 등 다양한 드라이버를 설치하는 유틸리티입니다.",
     "open-drive-mount-manager-title": "드라이브 마운트 관리자 열기",

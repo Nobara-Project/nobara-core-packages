@@ -172,13 +172,6 @@ class CliTests(unittest.TestCase):
             self.assertTrue(cli.dispatch(cli.parse_args(["cli", "--all"])))
         flatpak.assert_called_once_with("user")
 
-    def test_codec_request_does_not_silently_reuse_unrelated_job(self):
-        with patch.object(client, "read_state", return_value={"status": "ready", "migrations": {"hooks": []}}), \
-             patch.object(client, "worker_action", return_value=True), \
-             patch.object(client.subprocess, "Popen") as start:
-            self.assertFalse(client.prepare_update(logging.getLogger(), codecs=True))
-        start.assert_not_called()
-
     def test_systemctl_failure_cannot_reuse_an_old_success_state(self):
         with tempfile.TemporaryDirectory() as directory:
             process = Mock(returncode=1)
@@ -188,8 +181,8 @@ class CliTests(unittest.TestCase):
                  patch.object(client.subprocess, "Popen", return_value=process):
                 self.assertFalse(client.prepare_update(logging.getLogger()))
 
-    def test_calamares_existing_commands_run_synchronously_without_systemd_client(self):
-        for command, action in (("cli", "installer-update"), ("install-codecs", "installer-codecs")):
+    def test_calamares_command_runs_synchronously_without_systemd_client(self):
+        for command, action in (("cli", "installer-update"),):
             with self.subTest(command=command), patch.object(cli, "in_installer_root", return_value=True), \
                  patch.object(cli, "run") as run, patch.object(cli, "prepare_update") as prepare, \
                  patch.object(cli, "worker_action") as action_client, \
@@ -210,12 +203,10 @@ class CliTests(unittest.TestCase):
             run.assert_not_called()
             worker.assert_not_called()
 
-    def test_codec_request_recognizes_already_enabled_codec_plan_without_enable_hook(self):
-        with patch.object(client, "read_state", return_value={"status": "ready", "codecs": True, "migrations": {"hooks": []}}), \
-             patch.object(client, "worker_action", return_value=True), \
-             patch.object(client.subprocess, "Popen") as start:
-            self.assertTrue(client.prepare_update(logging.getLogger(), codecs=True))
-        start.assert_not_called()
+    def test_install_codecs_command_is_removed(self):
+        with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+            cli.parse_args(["install-codecs"])
+        self.assertIn("nobara-sync cli", error.getvalue())
 
     def test_scheduled_cli_revalidates_and_rearms_before_reporting_restart(self):
         with patch.object(cli, "prepare_update", return_value=True), \

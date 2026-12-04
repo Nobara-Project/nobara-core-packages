@@ -18,8 +18,6 @@
     "launch-label": "Запустити",
     "update-nobara-title": "Оновити систему",
     "update-nobara-subtitle": "Оновити всі застосунки та системні пакети.",
-    "open-codec-wizard-title": "Встановити кодеки",
-    "open-codec-wizard-subtitle": "Встановлення пакетів, необхідних для відтворення відео.",
     "open-driver-manager-title": "Менеджер драйверів",
     "open-driver-manager-subtitle": "Утиліта для встановлення драйверів, зокрема власницькі драйвери NVIDIA®, що значно покращують продуктивність відеокарт, а також мікрокоду для процесорів.",
     "open-drive-mount-manager-title": "Менеджер монтування дисків",

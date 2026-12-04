@@ -18,8 +18,6 @@
     "launch-label": "Iniciar",
     "update-nobara-title": "Atualizar o sistema",
     "update-nobara-subtitle": "Atualiza todos os aplicativos e pacotes do sistema.",
-    "open-codec-wizard-title": "Instalar pacotes de codecs multimídia",
-    "open-codec-wizard-subtitle": "Instala os pacotes de codecs necessários para reprodução, codificação e decodificação de vídeos.",
     "open-driver-manager-title": "Abrir o gerenciador de drivers",
     "open-driver-manager-subtitle": "Um utilitário para instalar diversos drivers, como os drivers proprietários NVIDIA®, que aumentam significativamente o desempenho das placas NVIDIA, além de microcódigos para processadores e outros componentes.",
     "open-drive-mount-manager-title": "Abrir o gerenciador de montagem de unidades",

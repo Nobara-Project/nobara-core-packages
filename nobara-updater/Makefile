@@ -6,7 +6,6 @@ LICENSE_DIR := $(DESTDIR)/usr/share/licenses/nobara-updater
 SHARE_DIR := $(DESTDIR)/usr/share/nobara-updater
 LIBEXEC_DIR := $(DESTDIR)/usr/libexec
 SYSTEMD_DIR := $(DESTDIR)/usr/lib/systemd/system
-CODEC_WIZARD_DIR := $(DESTDIR)/usr/share/nobara-codec-wizard
 DESKTOP_DIR := $(DESTDIR)/usr/share/applications
 OFFLINE_GUARDS := dnf-system-upgrade.service dnf-system-upgrade-cleanup.service dnf5-offline-transaction.service dnf5-offline-transaction-cleanup.service packagekit-offline-update.service
 
@@ -24,8 +23,6 @@ install:
 	install -m 755 data/nobara-update-reboot $(LIBEXEC_DIR)/nobara-update-reboot
 	install -m 755 src/update_notice.py $(LIBEXEC_DIR)/nobara-update-notice
 	install -m 755 src/update_secureboot.py $(LIBEXEC_DIR)/nobara-eac-enroll-notice
-	install -m 755 data/nobara-codec-guard $(LIBEXEC_DIR)/nobara-codec-guard
-	install -D -m 644 data/nobara-codecs.actions $(DESTDIR)/etc/dnf/libdnf5-plugins/actions.d/nobara-codecs.actions
 	install -D -m 644 data/nobara-update-notice.desktop $(DESTDIR)/etc/xdg/autostart/nobara-update-notice.desktop
 	install -D -m 644 data/nobara-eac-enroll-notice.desktop $(DESTDIR)/etc/xdg/autostart/nobara-eac-enroll-notice.desktop
 	install -D -m 644 data/nobara-update-recovery.desktop $(DESKTOP_DIR)/nobara-update-recovery.desktop
@@ -38,11 +35,6 @@ install:
 	ln -sf ../nobara-updater-offline.service $(SYSTEMD_DIR)/system-update.target.wants/nobara-updater-offline.service
 	ln -sf ../nobara-updater-confirm.service $(SYSTEMD_DIR)/multi-user.target.wants/nobara-updater-confirm.service
 	$(foreach unit,$(OFFLINE_GUARDS),install -D -m 644 data/nobara-offline-guard.conf $(SYSTEMD_DIR)/$(unit).d/nobara-updater.conf;)
-
-	mkdir -p $(CODEC_WIZARD_DIR) $(DESKTOP_DIR)
-	install -m 755 data/nobara-codec-wizard/main.py data/nobara-codec-wizard/process.py $(CODEC_WIZARD_DIR)/
-	install -m 644 data/nobara-codec-wizard/main.ui data/nobara-codec-wizard/process.ui $(CODEC_WIZARD_DIR)/
-	install -m 644 data/nobara-codec-wizard.desktop $(DESKTOP_DIR)/nobara-codec-wizard.desktop
 
 	@echo "Installing license file to $(LICENSE_DIR)"
 	mkdir -p $(LICENSE_DIR)
@@ -61,7 +53,6 @@ install:
 symlinks:
 	@echo "Creating symlinks in $(BIN_DIR)"
 	ln -sf /usr/bin/nobara-updater $(BIN_DIR)/nobara-sync
-	ln -sf /usr/share/nobara-codec-wizard/main.py $(BIN_DIR)/nobara-codec-wizard
 
 clean:
 	@echo "Cleaning up installed files and symlinks"
@@ -70,9 +61,6 @@ clean:
 	rm -f $(LIBEXEC_DIR)/nobara-update-reboot
 	rm -f $(LIBEXEC_DIR)/nobara-update-notice $(DESTDIR)/etc/xdg/autostart/nobara-update-notice.desktop $(DESKTOP_DIR)/nobara-update-recovery.desktop
 	rm -f $(LIBEXEC_DIR)/nobara-eac-enroll-notice $(DESTDIR)/etc/xdg/autostart/nobara-eac-enroll-notice.desktop
-	rm -f $(LIBEXEC_DIR)/nobara-codec-guard $(DESTDIR)/etc/dnf/libdnf5-plugins/actions.d/nobara-codecs.actions
-	rm -f $(BIN_DIR)/nobara-codec-wizard $(DESKTOP_DIR)/nobara-codec-wizard.desktop
-	rm -rf $(CODEC_WIZARD_DIR)
 	rm -f $(SYSTEMD_DIR)/nobara-updater-*.service
 	rm -f $(DESTDIR)/etc/grub.d/42_nobara_update
 	rm -rf $(DESTDIR)/usr/lib/dracut/modules.d/91nobara-rollback

@@ -1,6 +1,4 @@
-"""Installer-target and standalone codec-wizard regression coverage."""
-import importlib.util
-import json
+"""Installer-target and media repository regression coverage."""
 from pathlib import Path
 import subprocess
 import sys
@@ -16,40 +14,10 @@ if "nobara_updater" not in sys.modules:
     sys.modules["nobara_updater"] = package
 from nobara_updater import update_backend as backend, update_state as state, update_plan as planner
 
-spec = importlib.util.spec_from_file_location("codec_progress_test", SOURCE.parent / "data/nobara-codec-wizard/process.py")
-wizard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(wizard)
-
-
-class CodecWizardTests(unittest.TestCase):
-    def test_staging_requires_restart_and_never_claims_installed(self):
-        success, heading, message = wizard.completion_result(0, {"status": "scheduled"})
-        self.assertTrue(success)
-        self.assertEqual(heading, "Restart required")
-        self.assertIn("restart", message)
-        self.assertNotIn("are installed", message)
-
-    def test_failed_command_cannot_be_overridden_by_old_success_state(self):
-        self.assertFalse(wizard.completion_result(1 << 8, {"status": "complete"})[0])
-        self.assertFalse(wizard.completion_result(15, {"status": "complete"})[0])
-        self.assertFalse(wizard.completion_result(0, {})[0])
-
-    def test_up_to_date_codecs_need_no_restart(self):
-        success, heading, message = wizard.completion_result(0, {"status": "unchanged"})
-        self.assertTrue(success)
-        self.assertEqual(heading, "Complete")
-        self.assertIn("installed", message)
-
-
-class CodecFixupTests(unittest.TestCase):
-    def test_existing_opt_in_and_explicit_request_enable_repairs_without_opt_in_for_fresh_system(self):
-        for enabled, names, requested, wanted, enable in [
-            (False, [], False, False, False),
-            (False, ["mesa-libgallium-freeworld"], False, True, True),
-            (True, ["libavcodec-free"], False, True, False),
-            (False, [], True, True, True),
-        ]:
-            with self.subTest(enabled=enabled, names=names, requested=requested):
+class MediaRepositoryTests(unittest.TestCase):
+    def test_disabled_media_repository_is_enabled_for_the_default_codecs(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
                 base = Mock()
                 repo = Mock()
                 repo.get_id.return_value = "nobara-pikaos-additional"
@@ -60,14 +28,20 @@ class CodecFixupTests(unittest.TestCase):
                      patch.object(planner, "collect_package_origins", return_value=[]), \
                      patch.object(planner.rpm_api, "PackageQuery", return_value=MagicMock()), \
                      patch.object(planner.repo_api, "RepoQuery", return_value=[repo]), \
-                     patch.object(planner.subprocess, "run", return_value=Mock(stdout="\n".join(names))):
-                    result = planner.configure_base(Path("/unused-test-job"), "44", codecs=requested)
-                self.assertEqual(result.nobara_codecs, wanted)
-                self.assertEqual(result.nobara_enable_codecs, enable)
-                if enable:
-                    option.set.assert_called_once_with(True)
-                else:
+                     patch.object(planner.subprocess, "run", return_value=Mock(stdout="")):
+                    result = planner.configure_base(Path("/unused-test-job"), "44")
+                self.assertEqual(result.nobara_enable_media, not enabled)
+                if enabled:
                     option.set.assert_not_called()
+                else:
+                    option.set.assert_called_once_with(True)
+
+    def test_media_repository_hook_saves_the_enabled_setting(self):
+        # "enable-codecs" is the same hook in jobs prepared for the removed Codec Wizard.
+        for hook in ("enable-media-repository", "enable-codecs"):
+            with self.subTest(hook=hook), patch.object(backend, "run") as run:
+                backend.apply_hooks([hook])
+            run.assert_called_once_with(["dnf5", "config-manager", "setopt", "nobara-pikaos-additional.enabled=1"])
 
 
 class InstallerTargetTests(unittest.TestCase):
@@ -92,8 +66,8 @@ class InstallerTargetTests(unittest.TestCase):
         with patch.object(backend, "prepare") as prepare, patch.object(backend, "run") as run, \
              patch.object(backend, "create_recovery") as snapshot, patch.object(backend, "announce") as announce, \
              patch.object(backend.os, "execv") as execute:
-            backend.install_in_target(self.root, codecs=True)
-        prepare.assert_called_once_with(self.root, codecs=True, installer=True)
+            backend.install_in_target(self.root)
+        prepare.assert_called_once_with(self.root, installer=True)
         self.assertEqual(run.call_count, 1)
         self.assertIn("replay", run.call_args.args[0])
         snapshot.assert_not_called()
@@ -125,7 +99,7 @@ class InstallerTargetTests(unittest.TestCase):
             backend.schedule(self.root)
         self.assertFalse((self.root / "system-update").exists())
 
-    def test_target_validation_returns_to_installer_and_allows_second_codec_command(self):
+    def test_target_validation_returns_to_installer_and_allows_a_second_update_command(self):
         state.write_state(self.root, dict(self.ready), "validating", started=True)
         with patch.object(backend, "run") as run, patch.object(backend, "apply_hooks"), \
              patch.object(backend, "validate_boot", return_value=[]), patch.object(backend, "os_release", return_value="44"), \
@@ -135,16 +109,15 @@ class InstallerTargetTests(unittest.TestCase):
         announce.assert_not_called()
         splash.start.assert_not_called()
         self.assertEqual([call.args[0] for call in run.call_args_list], [["dnf5", "--disable-repo=*", "check", "--dependencies", "--duplicates"]])
-        # Calamares next invokes install-codecs. It must not be blocked by a
-        # pending desktop reboot or the first installer's started marker.
-        with patch.object(planner, "prepare_transaction", return_value={"empty": True, "codecs": True}), \
+        # A later installer update must not be blocked by a pending desktop
+        # reboot or the first installer's started marker.
+        with patch.object(planner, "prepare_transaction", return_value={"empty": True}), \
              patch.object(backend, "probe_recovery") as probe:
             with patch.object(backend, "replay") as replay:
-                backend.install_in_target(self.root, codecs=True)
+                backend.install_in_target(self.root)
         replay.assert_not_called()
         self.assertEqual(state.read_state(self.root)["status"], "installer-complete")
         self.assertEqual(state.read_state(self.root)["target_release"], "44")
-        self.assertTrue(state.read_state(self.root)["codecs"])
         probe.assert_not_called()
 
     def test_service_enable_hooks_write_target_files_without_contacting_pid_one(self):

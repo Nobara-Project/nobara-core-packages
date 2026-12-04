@@ -50,7 +50,7 @@ def package_selection(packages) -> list[str] | None:
 
 
 def read_request(identifier: str, root: Path = STATE_DIR) -> list[str] | None:
-    # A proxy-only full-system/codec request has no package selection.
+    # A proxy-only full-system request has no package selection.
     if not re.fullmatch(r"[a-f0-9]{32}", identifier):
         raise UpdateError("Invalid update request identifier.")
     selection = package_selection(json.loads((root / "requests" / (identifier + ".json")).read_text())["packages"])

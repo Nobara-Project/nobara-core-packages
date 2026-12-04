@@ -18,8 +18,6 @@
     "launch-label": "Lancer",
     "update-nobara-title": "Mettre à jour le système",
     "update-nobara-subtitle": "Met à jour toutes les applications et tous les paquets du système.",
-    "open-codec-wizard-title": "Installer les codecs multimédias",
-    "open-codec-wizard-subtitle": "Installe les codecs nécessaires à la lecture, à l’encodage et au décodage vidéo.",
     "open-driver-manager-title": "Ouvrir le gestionnaire de pilotes",
     "open-driver-manager-subtitle": "Un utilitaire permettant d’installer différents pilotes, notamment les pilotes propriétaires NVIDIA® qui améliorent considérablement les performances des cartes NVIDIA, ainsi que les microcodes pour processeurs, entre autres.",
     "open-drive-mount-manager-title": "Ouvrir le gestionnaire de montage des disques",

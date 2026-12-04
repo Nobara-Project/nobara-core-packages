@@ -130,11 +130,11 @@ class ClassificationTests(unittest.TestCase):
                 self.assertEqual(self.classify([package(action=action, files=[unit])]), dict(mode="live", reasons=[]))
         application = package(files=[unit])
         self.assertEqual(self.classify([application], source="43")["mode"], "offline")
-        self.assertEqual(self.classify([application], hooks=["enable-codecs"])["mode"], "offline")
+        self.assertEqual(self.classify([application], hooks=["enable-media-repository"])["mode"], "offline")
         self.assertEqual(self.classify([application, package(name="kernel-core")])["mode"], "offline")
 
     def test_reason_changes_do_not_make_an_application_update_require_restart(self):
-        reasons_only = [package(name="mesa-libgallium-freeworld", action="Reason Change", files=["/usr/lib64/libgallium.so"]),
+        reasons_only = [package(name="mesa-libgallium", action="Reason Change", files=["/usr/lib64/libgallium.so"]),
                         package(name="nobara-release-kde", action="Reason Change", files=[])]
         self.assertEqual(self.classify([package(), *reasons_only]), dict(mode="live", reasons=[]))
         reasons_only[0]["action"] = "Upgrade"
@@ -171,7 +171,7 @@ class ClassificationTests(unittest.TestCase):
                 self.assertEqual(self.classify([package(), old])["mode"], "offline")
 
     def test_release_upgrade_hooks_and_unknown_inventory_are_offline(self):
-        cases = [([package()], "43", "44", []), ([package()], "44", "44", ["enable-codecs"]),
+        cases = [([package()], "43", "44", []), ([package()], "44", "44", ["enable-media-repository"]),
                  ([package(files=[])], "44", "44", []),
                  ([package(files=["relative/path"])], "44", "44", [])]
         for args in cases:

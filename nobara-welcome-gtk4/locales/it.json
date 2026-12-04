@@ -18,8 +18,6 @@
     "launch-label": "Avvia",
     "update-nobara-title": "Aggiorna il sistema",
     "update-nobara-subtitle": "Aggiorna tutte le applicazioni e i pacchetti di sistema.",
-    "open-codec-wizard-title": "Installa i codec multimediali",
-    "open-codec-wizard-subtitle": "Installa i codec necessari per la riproduzione, la codifica e la decodifica dei video.",
     "open-driver-manager-title": "Apri il gestore dei driver",
     "open-driver-manager-subtitle": "Un’utilità per installare diversi driver, come i driver proprietari NVIDIA® che aumentano notevolmente le prestazioni delle schede NVIDIA, oltre ai microcodici per le CPU e altro ancora.",
     "open-drive-mount-manager-title": "Apri il gestore di montaggio delle unità",

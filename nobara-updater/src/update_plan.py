@@ -17,7 +17,7 @@ import libdnf5.repo as repo_api
 import libdnf5.rpm as rpm_api
 import libdnf5.transaction as trans
 
-from .update_migrations import (BGRT_FILES, add_codec_migration, add_plymouth_migration, is_htpc, machine_product,
+from .update_migrations import (BGRT_FILES, native_arch, add_plymouth_migration, is_htpc, machine_product,
                                 plan_migrations, plasma_login_migrated, settle_nobara_theme,
                                 keep_rsyslog, rsyslog_removed)
 from .update_boot import INBOUND, changes_kernel, check_selection_support, boot_space_requirements, eac_kernel, installed_boot_kernels
@@ -26,7 +26,7 @@ from .update_origins import PackageOriginError, collect_package_origins, annotat
 from .update_state import BootSpaceError, UpdateError, atomic_json, file_digest, os_release, rpm_fingerprint
 from .update_health import PackageHealth
 from .update_progress import PackageProgress
-from .update_repositories import migrated_media_urls, load_repositories
+from .update_repositories import MEDIA_REPO, migrated_media_urls, load_repositories
 from .update_retention import core_kernel, core_uname, versioned_kmod_kernel, package_kernel
 
 LOG = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ class DownloadProgress(repo_api.DownloadCallbacks):
         return self.OK
 
 
-def _configure_base(job: Path, release: str | None = None, *, codecs: bool = False):
+def _configure_base(job: Path, release: str | None = None):
     base = base_api.Base()
     base.load_config()
     config = base.get_config()
@@ -158,26 +158,22 @@ def _configure_base(job: Path, release: str | None = None, *, codecs: bool = Fal
         raise UpdateError("Another package manager is running. Try again after it finishes.")
     sack = base.get_repo_sack()
     sack.create_repos_from_system_configuration()
-    # Existing freeworld packages record a previous codec opt-in, even if a
-    # repository-file replacement accidentally disabled the codec repo.
     installed = [line.split("\t") for line in subprocess.run(
         ["rpm", "-qa", "--qf", "%{NAME}\t%{RELEASE}\n"],
         check=True, capture_output=True, text=True).stdout.splitlines()]
-    installed_names = [fields[0] for fields in installed]
-    codecs = codecs or any(name.endswith("-freeworld") for name in installed_names)
     family = selected_kernel_family([fields[1] for fields in installed
                                      if fields[0] == "kernel-core" and len(fields) == 2])
     other_kernel_repo = {"mainline": KERNEL_REPOS["lts"], "lts": KERNEL_REPOS["mainline"]}.get(family)
-    base.nobara_codecs = codecs
-    base.nobara_enable_codecs = False
+    base.nobara_enable_media = False
     base.nobara_migrate_media = False
     for repo in repo_api.RepoQuery(base):
-        if repo.get_id() == "nobara-pikaos-additional":
-            enabled = repo.get_config().get_enabled_option().get_value()
-            base.nobara_codecs = codecs or enabled
-            if codecs and not enabled:
-                base.nobara_enable_codecs = True
-                repo.get_config().get_enabled_option().set(True)
+        # Nobara's FFmpeg, Mesa, GStreamer, libheif and VLC builds with all
+        # codecs come from the media repository. Systems that declined the
+        # removed codec opt-in may have it disabled.
+        if repo.get_id() == MEDIA_REPO and not repo.get_config().get_enabled_option().get_value():
+            repo.get_config().get_enabled_option().set(True)
+            base.nobara_enable_media = True
+            LOG.info("Enabling the Nobara media repository; it provides the default media codec packages. Configuration will be saved after installation.")
         if repo.get_id() == other_kernel_repo and repo.get_config().get_enabled_option().get_value():
             # Both families use the same package names, so an enabled
             # other-family repo looks like an ordinary kernel upgrade.
@@ -197,8 +193,8 @@ def _configure_base(job: Path, release: str | None = None, *, codecs: bool = Fal
     return base
 
 
-def configure_base(job: Path, release: str | None = None, *, codecs: bool = False):
-    base = load_repositories(lambda: _configure_base(job, release, codecs=codecs))
+def configure_base(job: Path, release: str | None = None):
+    base = load_repositories(lambda: _configure_base(job, release))
     # Do not undo the early updater/initramfs-helper upgrade during distro-sync.
     # A newer local build must also survive older repository metadata.
     installed = rpm_api.PackageQuery(base)
@@ -440,8 +436,7 @@ def add_dnf_inhibitor_migration(base, migrations):
 
     This is a packaging transition, not a license to erase orphan packages.
     The updater's systemd services provide their own inhibition. All other
-    DNF plugins (including actions, which enforces codec protection) remain
-    subject to the normal solver and removal checks.
+    DNF plugins remain subject to the normal solver and removal checks.
     """
     name = "libdnf5-plugin-systemd-inhibit"
     installed = rpm_api.PackageQuery(base)
@@ -794,14 +789,14 @@ def prepare_early_transaction(job: Path, names: tuple[str, ...]) -> dict:
         base.unlock_system_repo()
 
 
-def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = True, packages: list[str] | None = None) -> dict:
+def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[str] | None = None) -> dict:
     current = os_release()
-    base = configure_base(job, current, codecs=codecs)
+    base = configure_base(job, current)
     release = target_release(base, current)
     if release != current:
         base.unlock_system_repo()
         del base
-        base = configure_base(job, release, codecs=codecs)
+        base = configure_base(job, release)
         if target_release(base, current) != release:
             raise UpdateError("The repository release changed during preparation. Try again.")
     origins = []
@@ -819,6 +814,8 @@ def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = T
                                      rsyslog_removed=rsyslog_removed(installroot))
         keep_rsyslog(migrations, rsyslog_dependents(base))
         add_dnf_inhibitor_migration(base, migrations)
+        if getattr(base, "nobara_enable_media", False):
+            migrations.hooks.append("enable-media-repository")
         if getattr(base, "nobara_migrate_media", False):
             migrations.hooks.append("migrate-media-repository")
         # Retire only known old ROCm packages whose exact names disappeared.
@@ -833,11 +830,6 @@ def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = T
             available.filter_arch([installed["arch"]])
             if available.empty():
                 migrations.remove.add(f'{installed["name"]}.{installed["arch"]}')
-        codecs = getattr(base, "nobara_codecs", codecs)
-        if codecs:
-            add_codec_migration(migrations, inventory)
-            if not getattr(base, "nobara_enable_codecs", True):
-                migrations.hooks.remove("enable-codecs")
         module_builders = any(p["name"] in {"dkms", "akmods"} or p["name"].startswith(("dkms-", "akmod-")) for p in inventory)
         # Standard installs read the Plymouth configuration themselves.
         theme = None
@@ -858,6 +850,7 @@ def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = T
             if packages:
                 LOG.info("Upgrading Nobara %s to %s requires a complete system update; including all required release packages.", current, release)
             goal.add_rpm_distro_sync(settings)
+        native_arch(migrations)
         for spec in sorted(migrations.remove):
             goal.add_remove(spec, settings)
         for spec in sorted(migrations.install):
@@ -929,7 +922,7 @@ def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = T
         if transaction.empty() and not migrations.hooks:
             PackageProgress(job.name, []).plan()
             health.validate(transaction, [])
-            return {"empty": True, "source_release": current, "target_release": release, "codecs": codecs,
+            return {"empty": True, "source_release": current, "target_release": release,
                     "package_origins": origins}
         download_size = sum(p.get_download_size() for p in incoming)
         install_size = sum(p.get_install_size() for p in incoming)
@@ -990,7 +983,7 @@ def prepare_transaction(job: Path, *, codecs: bool = False, allow_live: bool = T
                 raise UpdateError(f"A prepared package is missing: {item['package_path']}")
         manifest = {str(p.relative_to(job)): file_digest(p) for directory in (job / "packages", job / "comps") for p in directory.rglob("*") if p.is_file()}
         manifest["transaction.json"] = file_digest(job / "transaction.json")
-        return dict(empty=False, source_release=current, target_release=release, codecs=codecs, fingerprint=rpm_fingerprint(),
+        return dict(empty=False, source_release=current, target_release=release, fingerprint=rpm_fingerprint(),
                     execution=execution, boot_space=boot_space, package_origins=origins, preserved_kernels=preserved_kernels,
                     files=manifest, packages=records, migrations=migrations.as_dict())
     except UpdateError as error:

@@ -1,12 +1,10 @@
 Requires: python3
 Requires: python3-gobject
 Requires: gtk3
-Requires: vte291
 Requires: polkit
 Requires: python3-libdnf5 >= 5.4.3
 Requires: dnf5 >= 5.4.3
 Requires: dnf5-plugins
-Requires: libdnf5-plugin-actions >= 5.4.3
 Requires: akmods
 Requires: dracut
 Requires: flatpak

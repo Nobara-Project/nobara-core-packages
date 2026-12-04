@@ -1,0 +1,9 @@
+# Claude Code personal settings
+.claude/settings.local.json
+
+# Python bytecode from test runs
+__pycache__/
+*.pyc
+
+# Release tarballs, uploaded to GitHub releases rather than committed
+/*.tar.gz

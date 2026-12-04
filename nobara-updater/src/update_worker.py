@@ -16,13 +16,19 @@ from nobara_updater import update_backend as backend
 from nobara_updater.update_report import attach_log, capture_system_journal, record_failure, record_service_failure
 
 
+# Removed Codec Wizard actions. An older updater's prepare service can
+# upgrade itself to this version and then re-run the new worker with them.
+LEGACY_ACTIONS = {"prepare-codecs": "prepare", "installer-codecs": "installer-update"}
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["prepare", "prepare-codecs", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-codecs", "installer-finalize"])
+    parser.add_argument("action", choices=["prepare", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-finalize", *LEGACY_ACTIONS])
     parser.add_argument("--early-upgrade-complete", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--request", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.request and args.action not in {"prepare", "prepare-codecs"}:
+    args.action = LEGACY_ACTIONS.get(args.action, args.action)
+    if args.request and args.action != "prepare":
         parser.error("Package selection is only supported for preparation.")
     if os.geteuid() != 0:
         parser.error("This worker must run as root.")
@@ -66,7 +72,7 @@ def main():
             proxies = load_proxy_settings(PROXY_DIR / (args.request + ".json"))
             if proxies:
                 logging.info("Using proxy settings from nobara-sync: %s", ", ".join(proxies))
-        if args.action in {"prepare", "prepare-codecs", "installer-update", "installer-codecs"} and not args.early_upgrade_complete:
+        if args.action in {"prepare", "installer-update"} and not args.early_upgrade_complete:
             backend.upgrade_early(installer=args.action.startswith("installer-"))
             # Run the newly installed worker and modules before planning or
             # freezing an engine. The service remains the owner of this PID.
@@ -85,8 +91,8 @@ def main():
                     capture_system_journal(state, "confirmation")
             except Exception:
                 logging.warning("Could not inspect startup state for journal collection.", exc_info=True)
-        if args.action in {"installer-update", "installer-codecs"}:
-            backend.install_in_target(codecs=args.action == "installer-codecs")
+        if args.action == "installer-update":
+            backend.install_in_target()
         elif args.action == "installer-finalize":
             backend.finalize(installer=True)
         elif args.action == "live-finalize":
@@ -95,8 +101,6 @@ def main():
             backend.execute_live()
         elif args.action == "prepare" and packages:
             backend.prepare(packages=packages)
-        elif args.action == "prepare-codecs":
-            backend.prepare(codecs=True)
         elif args.action == "refresh-pending":
             backend.refresh_pending()
         elif args.action == "recover":
@@ -129,7 +133,7 @@ def main():
             logging.exception("Update %s failed", args.action)
         if args.action in {"execute", "finalize", "recover", "confirm"}:
             record_failure(read_state(), args.action, error)
-        elif args.action in {"prepare", "prepare-codecs"}:
+        elif args.action == "prepare":
             state = read_state()
             # A rejected concurrent request must not report another job as a
             # failure; prepare records FAILED while holding the update lock.
@@ -139,7 +143,7 @@ def main():
         # (for example scheduling while preparation still holds the lock).
         # Live actions record their failures while still holding the lock;
         # a rejected concurrent invocation must not overwrite their state.
-        if args.action in {"execute", "finalize", "confirm", "installer-update", "installer-codecs", "installer-finalize"}:
+        if args.action in {"execute", "finalize", "confirm", "installer-update", "installer-finalize"}:
             state = read_state()
             write_state(STATE_DIR, state, "failed", error=str(error))
         print(str(error), file=sys.stderr)

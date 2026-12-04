@@ -24,7 +24,7 @@ from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, UpdateErr
 
 LOG = logging.getLogger(__name__)
 SPLASH = OfflineProgress()
-ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_codecs.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py")
+ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py")
 # nobara-repos is early too: its scriptlet restores the user's kernel family and
 # NVIDIA branch, which the main plan must resolve against. A wrongly enabled
 # branch can make the main transaction fail, so it could never arrive there.
@@ -82,7 +82,9 @@ def run(command: list[str]) -> None:
     process.stdout.close()
     if process.wait() != 0:
         details = dict.fromkeys([*rpm_errors, *last_lines])
-        raise UpdateError(f"{command[0]} failed with exit code {process.returncode}:\n" + "\n".join(details))
+        error = UpdateError(f"{command[0]} failed with exit code {process.returncode}:\n" + "\n".join(details))
+        error.returncode = process.returncode
+        raise error
     if rpm_errors:
         raise UpdateError("RPM reported installation errors:\n" + "\n".join(rpm_errors))
     if progress:
@@ -241,7 +243,7 @@ def upgrade_early(root: Path = STATE_DIR, *, installer: bool = False) -> None:
         write_state(root, previous, previous["status"])
 
 
-def prepare(root: Path = STATE_DIR, *, codecs: bool = False, installer: bool = False, packages: list[str] | None = None) -> None:
+def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[str] | None = None) -> None:
     from .update_plan import prepare_transaction
     packages = package_selection(packages)
     with update_lock(root):
@@ -263,8 +265,8 @@ def prepare(root: Path = STATE_DIR, *, codecs: bool = False, installer: bool = F
             attempt += 1
             state = {"job": uuid.uuid4().hex, "started": False, "attempt": attempt, "installer": installer, "selection": packages}
             if installer and previous.get("status") == "installer-complete" and previous.get("boot_selection"):
-                # Calamares may run updates followed by a separate codec job.
-                # Preserve the first job's kernel expectation across both.
+                # The installer may run more than one update job. Preserve the
+                # first job's kernel expectation across all of them.
                 state["boot_selection"] = previous["boot_selection"]
             job = job_directory(state, root)
             job.mkdir(parents=True, mode=0o700)
@@ -272,16 +274,15 @@ def prepare(root: Path = STATE_DIR, *, codecs: bool = False, installer: bool = F
             try:
                 check_installed_system(preparing=True)
                 selection = {"packages": packages} if packages else {}
-                result = prepare_transaction(job, codecs=codecs, **selection,
+                result = prepare_transaction(job, **selection,
                                              allow_live=settings["live_updates"] and not settings["require_recovery"])
                 state["package_origins"] = result.get("package_origins", [])
                 shutil.rmtree(job / "cache", ignore_errors=True)
                 if result["empty"]:
                     if installer and previous.get("status") == "installer-complete":
-                        # Calamares can call cli then install-codecs. A no-op
-                        # second command must retain first-boot confirmation
-                        # of the transaction that actually changed the target.
-                        write_state(root, previous, "installer-complete", codecs=result.get("codecs", False))
+                        # A no-op later installer job must retain first-boot
+                        # confirmation of the transaction that changed the target.
+                        write_state(root, previous, "installer-complete")
                     else:
                         write_state(root, state, "unchanged", **result)
                     return
@@ -422,7 +423,34 @@ def check_installed_packages() -> None:
     # particular, obsolete packages can survive a previous transition.
     # Let the transaction planner handle those; do not abort preparation or
     # roll back an otherwise healthy boot solely for an obsoleted leftover.
-    run(["dnf5", "--disable-repo=*", "check", "--dependencies", "--duplicates"])
+    command = ["dnf5", "--disable-repo=*", "check", "--dependencies", "--duplicates"]
+    try:
+        run(command)
+    except UpdateError as error:
+        # Killed by a signal, the check reached no verdict about the packages
+        # (issue #164: SIGSEGV inside SQLite at varying sites). Keep the crash
+        # details in the update log, which survives a rollback, and check
+        # once more. A second crash still fails the update.
+        if getattr(error, "returncode", 0) >= 0:
+            raise
+        LOG.warning("The dependency check crashed (signal %d) without a result. Checking once more.",
+                    -error.returncode)
+        log_crash(command[0])
+        run(command)
+
+
+def log_crash(program: str) -> None:
+    """Copy systemd-coredump's report for the latest crash of a program into the log."""
+    if shutil.which("coredumpctl") is None:
+        return
+    try:
+        result = subprocess.run(["coredumpctl", "--no-pager", "-1", "info", "/usr/bin/" + program],
+                                capture_output=True, text=True, timeout=60,
+                                env=dict(os.environ, LC_ALL="C.UTF-8", DEBUGINFOD_URLS=""))
+    except (OSError, subprocess.SubprocessError) as error:
+        LOG.warning("Could not read the crash report for %s: %s", program, error)
+        return
+    LOG.info("Crash report for %s:\n%s", program, (result.stdout or result.stderr).strip()[-20000:])
 
 
 def check_installed_system(*, preparing: bool = False) -> None:
@@ -673,10 +701,10 @@ def replay(job: Path, *, test: bool = False) -> None:
          "-y", "replay", str(job)])
 
 
-def install_in_target(root: Path = STATE_DIR, *, codecs: bool = False) -> None:
+def install_in_target(root: Path = STATE_DIR) -> None:
     if not in_installer_root():
         raise UpdateError("Installer updates require an actual chroot target.")
-    prepare(root, codecs=codecs, installer=True)
+    prepare(root, installer=True)
     with update_lock(root):
         state = read_state(root)
         if state.get("status") in {"unchanged", "installer-complete"}:
@@ -849,7 +877,8 @@ def apply_hooks(hooks: list[str]) -> dict:
             remove_rsyslog_logs()
         elif hook == "enable-falcond":
             run(["systemctl", "--root=/", "enable", "falcond.service"])
-        elif hook == "enable-codecs":
+        # "enable-codecs" came from the removed Codec Wizard opt-in.
+        elif hook in {"enable-media-repository", "enable-codecs"}:
             run(["dnf5", "config-manager", "setopt", "nobara-pikaos-additional.enabled=1"])
         elif hook == "migrate-media-repository":
             from .update_repositories import persist_media_migration

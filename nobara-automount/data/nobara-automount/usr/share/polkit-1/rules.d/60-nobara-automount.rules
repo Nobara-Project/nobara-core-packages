@@ -1,0 +1,56 @@
+// Nobara Drive Mount Manager — udisks2 coexistence policy.
+//
+// Lets an administrator physically at the machine mount, unmount and unlock
+// their own data drives through udisks without a password, and lets the
+// manager clear the automount units it generates — while STILL requiring admin
+// authentication to change persistent system configuration (writing/removing
+// the /etc/fstab entry, i.e. enabling/disabling auto-mount).
+//
+// Scope: active, local sessions of users in the "wheel" group only. Remote
+// (e.g. SSH) sessions and non-admin users fall through to the stock polkit
+// defaults (which prompt). modify-system-configuration is deliberately NOT
+// granted here.
+
+polkit.addRule(function(action, subject) {
+    if (!(subject.active && subject.local && subject.isInGroup("wheel"))) {
+        return polkit.Result.NOT_HANDLED;
+    }
+
+    // Mount / unmount / unlock internal (HintSystem) drives without a password.
+    // (The non-"-system" variants are already active-session passwordless in
+    // udisks, so only the system/other variants need granting here.)
+    //
+    // NOTE: udisks does not pass polkit a mount point or a "managed" flag for
+    // filesystem-unmount-others, so this grant cannot be narrowed to our own
+    // drives — it lets a wheel user at the seat unmount any non-udisks mount
+    // (including /boot) without a prompt. Judged acceptable because such a user
+    // is already effectively root via sudo; drop this one action if you'd
+    // rather a file-manager eject of an auto-mounted drive prompt instead.
+    if (action.id == "org.freedesktop.udisks2.filesystem-mount-system" ||
+        action.id == "org.freedesktop.udisks2.filesystem-unmount-others" ||
+        action.id == "org.freedesktop.udisks2.encrypted-unlock-system") {
+        return polkit.Result.YES;
+    }
+
+    // Allow stopping/resetting ONLY the automount + mount units the fstab
+    // generator creates under /run/media — not arbitrary system units. The verb
+    // MUST be checked too: systemd uses this same action + "unit" detail for
+    // starting a caller-named transient unit, so matching the name alone would
+    // let a caller start a unit it named to match the pattern.
+    if (action.id == "org.freedesktop.systemd1.manage-units") {
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        if (unit && (verb == "stop" || verb == "reset-failed") &&
+            /^run-media-.*\.(mount|automount)$/.test(unit)) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NOT_HANDLED;
+    }
+
+    // Re-running the generators after we add/remove an fstab entry.
+    if (action.id == "org.freedesktop.systemd1.reload-daemon") {
+        return polkit.Result.YES;
+    }
+
+    return polkit.Result.NOT_HANDLED;
+});

@@ -33,7 +33,7 @@ origin. Distro-sync can upgrade, downgrade, or replace them through RPM
 Obsoletes. A custom build with the same version as a repository package is
 not automatically reinstalled. A local-only package is not removed merely
 because no repository provides it. Repository priorities, explicit exclusions
-and versionlocks, codec protections, and dependency/removal checks still apply.
+and versionlocks, and dependency/removal checks still apply.
 Source installations outside the RPM database are not managed or automatically
 updated by DNF.
 
@@ -228,7 +228,7 @@ def capture_build_logs(directory: Path) -> None:
 
 
 def capture_journal(path: Path) -> None:
-    units = ["nobara-updater-prepare.service", "nobara-updater-prepare-codecs.service", "nobara-updater-live.service",
+    units = ["nobara-updater-prepare.service", "nobara-updater-live.service",
              "nobara-updater-offline.service", "nobara-updater-recovery.service", "nobara-updater-confirm.service"]
     command = ["journalctl", "-b", "--no-pager", "--no-hostname", "-o", "short-iso", "-n", "2000"]
     for unit in units:
@@ -300,7 +300,7 @@ def capture_system_journal(state: dict, phase: str, *, previous: bool = False) -
                  "User-session journals are excluded. Excerpts are limited by time, entry count and size."]
         boots = [(current or "0", "Current boot at collection time")]
         if previous:
-            history = query(["--list-boots", "--no-legend", "-n", "3"], 8192, timeout=1)
+            history = query(["--list-boots", "--quiet", "-n", "3"], 8192, timeout=1)
             notes += ["Available journal boot history:\n" + history,
                       "Previous entries are available journal history, not proof of which boot failed. "
                       "Rollback, volatile storage, rotation or a hard reset may leave the failed boot absent."]

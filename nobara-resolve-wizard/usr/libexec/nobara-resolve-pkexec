@@ -1,8 +1,12 @@
 #!/bin/python3
 
+import errno
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -16,6 +20,11 @@ BASE_PACKAGES = (
     "libxcrypt-compat",
     "alsa-plugins-pulseaudio",
 )
+# Where the root-owned copy of the installer is staged. It has to be on real
+# disk (the installer is ~11 GB, too big for the /tmp tmpfs). /var/tmp is
+# world writable, but mkdtemp creates the staging directory itself 0700.
+STAGING_PARENT = "/var/tmp"
+COPY_CHUNK_SIZE = 1 << 30
 
 
 def _read_sysfs_hex(path: Path) -> int | None:
@@ -50,13 +59,133 @@ def required_packages(amd_gpu_present: bool) -> tuple[str, ...]:
     return BASE_PACKAGES
 
 
+class InstallerRejected(Exception):
+    """The requested file is not something this helper will run as root."""
+
+
+def calling_uid() -> int:
+    """Return the uid of the user who invoked pkexec.
+
+    Run directly by root there is no PKEXEC_UID, and only root-owned
+    installers are accepted.
+    """
+
+    try:
+        return int(os.environ["PKEXEC_UID"])
+    except (KeyError, ValueError):
+        return os.getuid()
+
+
+def copy_contents(source_fd: int, target_fd: int) -> None:
+    """Copy a whole file from one descriptor to another.
+
+    copy_file_range lets btrfs/XFS share the installer's extents instead of
+    writing ~11 GB out a second time. Anything it cannot do (different
+    filesystems on old kernels, exotic mounts) falls back to a plain copy,
+    as does a copy that stopped short of the source's size.
+    """
+
+    try:
+        while os.copy_file_range(source_fd, target_fd, COPY_CHUNK_SIZE):
+            pass
+        if os.fstat(target_fd).st_size >= os.fstat(source_fd).st_size:
+            return
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+            raise
+
+    os.lseek(source_fd, 0, os.SEEK_SET)
+    os.lseek(target_fd, 0, os.SEEK_SET)
+    os.ftruncate(target_fd, 0)
+    with (
+        open(source_fd, "rb", closefd=False) as reader,
+        open(target_fd, "wb", closefd=False) as writer,
+    ):
+        shutil.copyfileobj(reader, writer, 4 * 1024 * 1024)
+
+
+def stage_installer(
+    source: str, caller_uid: int, staging_parent: str | None = None
+) -> Path:
+    """Copy the installer into a private root-owned directory and return it.
+
+    The installer sits wherever the user unpacked their download, so an
+    unprivileged user can rewrite it, replace it, or swap it for a symlink at
+    any moment. It is therefore never chmod'ed or executed in place: it is
+    opened once without following a symlink, what was actually opened is
+    checked, and only a private copy made from that same descriptor is run.
+    """
+
+    name = os.path.basename(source)
+    if not name.endswith(".run") or name == ".run":
+        raise InstallerRejected(f"{source!r} is not a .run installer")
+
+    try:
+        source_fd = os.open(
+            source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        )
+    except OSError as error:
+        raise InstallerRejected(f"cannot open {source!r}: {error.strerror}") from error
+
+    staging_dir = None
+    try:
+        source_stat = os.fstat(source_fd)
+        if not stat.S_ISREG(source_stat.st_mode):
+            raise InstallerRejected(f"{source!r} is not a regular file")
+        # Root can open anything; only run what the caller could have put
+        # there themselves, not a file that belongs to some other user.
+        if source_stat.st_uid not in (caller_uid, 0):
+            raise InstallerRejected(
+                f"{source!r} does not belong to the calling user (uid {caller_uid})"
+            )
+
+        staging_dir = Path(
+            tempfile.mkdtemp(
+                prefix="nobara-resolve-", dir=staging_parent or STAGING_PARENT
+            )
+        )
+        staged = staging_dir / name
+        staged_fd = os.open(
+            staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o700
+        )
+        try:
+            copy_contents(source_fd, staged_fd)
+        finally:
+            os.close(staged_fd)
+        return staged
+    except BaseException:
+        if staging_dir is not None:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+    finally:
+        os.close(source_fd)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv if argv is None else argv
     if len(args) != 2:
         print(f"Usage: {args[0]} <run_file>", file=sys.stderr)
         return 1
 
-    run_file = str(Path(args[1]).resolve())
+    try:
+        run_file = stage_installer(args[1], calling_uid())
+    except InstallerRejected as error:
+        print(f"Refusing to run installer: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(
+            f"Unable to make a private copy of the installer: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        return install(str(run_file))
+    finally:
+        shutil.rmtree(run_file.parent, ignore_errors=True)
+
+
+def install(run_file: str) -> int:
     amd_gpu_present = has_amd_gpu()
     if amd_gpu_present:
         print("AMD GPU detected; installing ROCm support.")
@@ -68,7 +197,6 @@ def main(argv: list[str] | None = None) -> int:
         check=True,
     )
 
-    os.chmod(run_file, 0o775)
     subprocess.run(
         [run_file, "-u", "-y", "-a"],
         check=True,

@@ -107,12 +107,13 @@ class Fixture(unittest.TestCase):
 class HtpcPlymouthPolicyTests(Fixture):
     """HTPC and handheld installs keep exactly the policy they had before."""
     HTPC = ("gamescope-htpc-common", "gamescope-session-common")
+    PLUGINS = ("plymouth-plugin-script", "plymouth-plugin-label")
     # current theme -> (installs, hooks), as before the Nobara theme.
     EXPECTED = {
         "steamos": (set(), []),
-        "bgrt": ({"plymouth-plugin-script"}, ["plymouth-steamos"]),
-        "spinner": ({"plymouth-plugin-script"}, ["plymouth-steamos"]),
-        "nobara": ({"plymouth-plugin-script"}, ["plymouth-steamos"]),
+        "bgrt": (set(), ["plymouth-steamos"]),
+        "spinner": (set(), ["plymouth-steamos"]),
+        "nobara": (set(), ["plymouth-steamos"]),
     }
 
     def test_htpc_installs_never_get_the_nobara_theme(self):
@@ -122,7 +123,8 @@ class HtpcPlymouthPolicyTests(Fixture):
                 with self.subTest(theme=theme, nobara_on_disk=nobara_on_disk):
                     self.setUp()
                     self.healthy_files(nobara=nobara_on_disk)
-                    repairs = self.plan_for("plymouth", "nobara-logos", *BGRT_FILES, *self.HTPC, theme=theme)
+                    repairs = self.plan_for("plymouth", "nobara-logos", *BGRT_FILES, *self.HTPC, *self.PLUGINS,
+                                            theme=theme)
                     self.assertEqual(repairs, set())
                     self.assertEqual(self.plan.install, install)
                     self.assertEqual(self.plan.hooks, hooks)
@@ -130,10 +132,16 @@ class HtpcPlymouthPolicyTests(Fixture):
                                                          release="2.fc44")], root=self.root)
                     self.assertEqual(self.plan.hooks, hooks)
 
+    def test_steamos_theme_gets_its_text_plugins_and_a_rebuild(self):
+        self.healthy_files()
+        self.plan_for("plymouth", *BGRT_FILES, *self.HTPC, "plymouth-plugin-script", theme="steamos")
+        self.assertEqual(self.plan.install, {"plymouth-plugin-label"})
+        self.assertEqual(self.plan.hooks, ["plymouth-rebuild"])
+
     def test_htpc_policy_with_missing_bgrt_files_is_unchanged(self):
         for theme, install, hooks in [
-            ("steamos", set(BGRT_FILES), ["plymouth-rebuild"]),
-            ("bgrt", set(BGRT_FILES) | {"plymouth-plugin-script"}, ["plymouth-steamos"]),
+            ("steamos", set(BGRT_FILES) | set(self.PLUGINS), ["plymouth-rebuild"]),
+            ("bgrt", set(BGRT_FILES) | set(self.PLUGINS), ["plymouth-steamos"]),
         ]:
             with self.subTest(theme=theme):
                 self.setUp()

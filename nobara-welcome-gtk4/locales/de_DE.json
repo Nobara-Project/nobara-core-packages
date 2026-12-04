@@ -18,8 +18,6 @@
     "launch-label": "Starten",
     "update-nobara-title": "Updates durchführen",
     "update-nobara-subtitle": "Hier kannst du Anwendungen und Systempakete aktualisieren.",
-    "open-codec-wizard-title": "Mediencodec-Pakete installieren",
-    "open-codec-wizard-subtitle": "Installiere die Mediencodec-Pakete, die für die Videowiedergabe sowie zum Kodieren und Dekodieren erforderlich sind.",
     "open-driver-manager-title": "Treiberverwaltung öffnen",
     "open-driver-manager-subtitle": "Ein Treiber-Dienstprogramm zur Installation verschiedener Treiber,\nwie z. B. der proprietären NVIDIA®-Treiber, die die Leistung\nvon NVIDIA-Karten erheblich steigern, sowie Microcode für CPUs\nund Ähnliches.",
     "open-drive-mount-manager-title": "Laufwerksverwaltung öffnen",

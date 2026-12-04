@@ -18,8 +18,6 @@
     "launch-label": "Launch",
     "update-nobara-title": "Update my system",
     "update-nobara-subtitle": "Update all applications and system packages.",
-    "open-codec-wizard-title": "Install media codec packages",
-    "open-codec-wizard-subtitle": "Install media codec packages required for video playback and encode/decode support.",
     "open-driver-manager-title": "Open Driver Manager",
     "open-driver-manager-subtitle": "A driver utility to install various driver such as the\nproprietary NVIDIA® drivers that significantly increase performance for NVIDIA cards \nand microcode for CPUs and such.",
     "open-kernel-manager-title": "Open Nobara Kernel Manager",

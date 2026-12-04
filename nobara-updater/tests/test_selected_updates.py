@@ -30,7 +30,7 @@ class SelectedClientTests(unittest.TestCase):
              patch.object(cli, "read_state", return_value={"status": "unchanged"}), \
              patch.object(cli, "update_flatpaks") as flatpaks, contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(cli.dispatch(args))
-        prepare.assert_called_once_with(cli.LOG, codecs=False, packages=["editor", "library.i686"], progress=True)
+        prepare.assert_called_once_with(cli.LOG, packages=["editor", "library.i686"], progress=True)
         flatpaks.assert_called_once_with(None)
 
     def test_no_empty_glob_path_or_option_can_be_used_as_a_selection(self):

@@ -1,0 +1,22 @@
+[package]
+name = "nobara-mount-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "udisks2-backed drive mount management for Nobara (no-UI core)"
+
+[lib]
+name = "nobara_mount_core"
+path = "src/lib.rs"
+
+[dependencies]
+# Pure-Rust D-Bus client (zbus 5: stable blocking API + proxy macro, no tokio).
+# Statically linked, so the pinned version only matters at build time. Default
+# features bring the async-io reactor; `blocking`/`blocking-api` expose
+# zbus::blocking. The fdo ObjectManager proxy used for enumeration needs no
+# extra feature.
+zbus = { version = "5", features = ["blocking", "blocking-api"] }
+thiserror = "2"
+
+[dev-dependencies]

@@ -19,7 +19,7 @@ def report_prepared(state):
         reporter.package(record, "downloaded", 1)
 
 
-def prepare_update(logger: logging.Logger, *, codecs: bool = False, packages=None, progress=False) -> bool:
+def prepare_update(logger: logging.Logger, *, packages=None, progress=False) -> bool:
     packages = package_selection(packages)
     state = read_state()
     if state.get("status") in {"ready", "scheduled"}:
@@ -29,9 +29,6 @@ def prepare_update(logger: logging.Logger, *, codecs: bool = False, packages=Non
     if state.get("status") in {"ready", "scheduled", "awaiting-boot"}:
         if packages != state.get("selection"):
             raise UpdateError("An update with a different package selection is already prepared. Finish it or run sudo nobara-sync cancel-update before selecting another update.")
-        if codecs and not state.get("codecs") and "enable-codecs" not in state.get("migrations", {}).get("hooks", []):
-            logger.error("Finish or cancel the prepared update before preparing a codec installation.")
-            return False
         if progress:
             report_prepared(state)
         return True
@@ -47,8 +44,7 @@ def prepare_update(logger: logging.Logger, *, codecs: bool = False, packages=Non
             atomic_json(proxy_path, proxies)
         # The instance identifies immutable root-owned input, preserved across
         # the worker's early self-upgrade and interpreter replacement.
-        service = "nobara-updater-prepare-codecs@" if codecs else "nobara-updater-prepare@"
-        success = run_service(service + request + ".service", logger,
+        success = run_service("nobara-updater-prepare@" + request + ".service", logger,
                               {"ready", "scheduled", "unchanged"}, progress=progress)
         # Do not unlink on KeyboardInterrupt/disconnection: systemd still
         # owns preparation and may need the input after its early re-exec.
@@ -59,8 +55,7 @@ def prepare_update(logger: logging.Logger, *, codecs: bool = False, packages=Non
             if progress:
                 report_prepared(read_state())
         return success
-    service = "nobara-updater-prepare-codecs.service" if codecs else "nobara-updater-prepare.service"
-    success = run_service(service, logger, {"ready", "scheduled", "unchanged"}, **({"progress": True} if progress else {}))
+    success = run_service("nobara-updater-prepare.service", logger, {"ready", "scheduled", "unchanged"}, **({"progress": True} if progress else {}))
     if success and progress:
         report_prepared(read_state())
     return success

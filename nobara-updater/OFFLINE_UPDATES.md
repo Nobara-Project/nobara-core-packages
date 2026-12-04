@@ -5,9 +5,9 @@ User guides: [How updates are handled](UPDATES.md) and
 
 The system updater is now a CLI/backend; its embedded GTK updater window and
 launcher have been removed. The update frontend is dnf-app-center, and the
-existing `nobara-sync cli [--all]` invocation is preserved. The separate
-`nobara-codec-wizard` GUI, launcher, and dependencies remain available for the
-welcome center's existing codec-wizard script.
+existing `nobara-sync cli [--all]` invocation is preserved. The Codec Wizard
+and `nobara-sync install-codecs` have been removed: media codecs are part of
+Nobara's default packages (see "Media codecs" in UPDATES.md).
 
 ## What happens
 
@@ -32,8 +32,7 @@ failure is reported and requires repair through the normal `retry-update`
 workflow; a download/solver failure before RPM changes can be retried normally.
 An existing pending update is left intact. After success, the worker starts a
 fresh interpreter from the installed updater, then performs the main sequence
-below. The same early step applies to the codec wizard and Calamares target
-updates. Read-only update checks and offline replay never run it.
+below. The same early step applies to Calamares target updates. Read-only update checks and offline replay never run it.
 
 DNF5 can label a same-version architecture replacement as `Reinstall`, although
 replay requires that exact architecture to be installed already. When the
@@ -50,7 +49,7 @@ NEVRA, including architecture, to be installed.
    Missing dependencies of unchanged packages are added as native DNF provider
    requests in the same transaction. Such repairs require offline installation.
    Requirements already satisfied by retained or incoming RPMs are not requested
-   again, avoiding unnecessary provider switches that conflict with codec fixups.
+   again, avoiding unnecessary provider switches.
 2. It checks the complete proposed RPM set, including unchanged/excluded packages,
    using RPM's dependency checks without installing packages or running scripts.
    It refuses unresolved dependencies, conflicts, duplicate versions, unexpected removals, missing required
@@ -153,7 +152,7 @@ installed builds and their dependencies. Its existing upgrade-only policy and
 the helpers' anti-downgrade safeguard still apply regardless of package origin.
 
 This removes origin-based solver exclusions and transaction vetoes. Repository
-priorities, explicit user exclusions/versionlocks, codec protections, essential
+priorities, explicit user exclusions/versionlocks, essential
 package checks, and unexpected-removal safeguards still apply. A local-only RPM
 is not removed merely because there is no repository counterpart. A custom RPM
 with the same EVR as the repository is not automatically reinstalled by
@@ -340,7 +339,7 @@ This selection backend supports Nobara's GRUB with split kernel/initramfs BLS
 entries. Kernel updates on other loaders or UKI-only layouts are rejected
 during preparation, before RPM installation. Ordinary non-kernel updates do
 retain the existing kernel while using the same recovery trial. Installer updates select the kernel inside the
-Calamares target and retain that expectation across a following codec job.
+Calamares target and retain that expectation across later installer jobs.
 Previously prepared jobs retain their frozen engine; cancel and reprepare an
 unstarted job to use this behavior.
 
@@ -362,7 +361,6 @@ initramfs files. A failed repair keeps the update in the failure/recovery flow.
 | `nobara-sync cli` | Install eligible application updates now; schedule core/release updates for restart |
 | `nobara-sync cli --all` | Same, plus live system/user Flatpak updates |
 | `nobara-sync prepare-update` | Prepare without installing or scheduling |
-| `nobara-sync install-codecs` | Stage optional codecs and OS updates together |
 | `nobara-sync repair` | Stage distro-sync and known package migrations |
 | `nobara-sync update-status --json` | Read persistent state as JSON |
 | `nobara-sync schedule-update` | Schedule an already prepared job |
@@ -373,13 +371,10 @@ initramfs files. A failed repair keeps the update in the failure/recovery flow.
 `install-fixups` includes migrations in the complete staged transaction.
 Explicit `sudo` works; a terminal invocation without root elevates with sudo.
 The app center's existing privileged helper can invoke the CLI directly.
-The CLI has no GTK import, display-server access, or interactive codec prompt.
-The standalone codec wizard keeps the consent UI and delegates to
-`nobara-sync install-codecs`; on a desktop it reports that a restart is required
-after preparation, rather than claiming the packages have already installed.
-Existing codec selections remain part of automatic fixups: an enabled codec
-repository or installed freeworld packages triggers codec repair in the normal
-update goal. Fresh installations are not opted into codecs without a request.
+The CLI has no GTK import, display-server access, or interactive prompt.
+Media codecs need no separate request: the default packages include them, and
+preparation enables a disabled Nobara media repository, saving that setting
+after installation.
 
 Exit 0 means the requested CLI operation succeeded, not necessarily that the
 OS update has been installed. A successful CLI operation ends with a result
@@ -428,7 +423,7 @@ failures. Proxy passwords are not included in command arguments or progress
 messages. This supports environment proxy settings; it does not import desktop
 proxy settings or PAC files.
 
-Preparation uses an opaque request ID for full, selected-package and codec
+Preparation uses an opaque request ID for full and selected-package
 updates. Its credentials are stored separately from durable update state in
 `/run/nobara-updater/proxies/<request-id>.json`, with mode 0600 in a mode 0700
 directory. The worker consumes that file before the early updater upgrade and
@@ -445,8 +440,7 @@ as complete; failed transfers do not.
 
 ## Calamares and other installer chroots
 
-The existing Calamares calls work unchanged: `nobara-sync cli`, followed by
-`nobara-sync install-codecs` when selected. Calamares uses `dontChroot: false`.
+Calamares calls `nobara-sync cli` and uses `dontChroot: false`.
 The CLI detects an actual chroot using `systemd-detect-virt --chroot` and runs
 the worker synchronously inside that target. A missing system bus or the
 `/etc/nobara/newinstall` marker alone never enables this mode.
@@ -460,15 +454,12 @@ offline reboot trigger, snapshot the live system, or request a reboot.
 explicitly operate on `--root=/` inside the chroot.
 
 A successful target transaction records `installer-complete`. The installer
-can then run the codec operation and its remaining configuration/package steps.
+can then run its remaining configuration/package steps.
 The normal startup service can confirm the resulting installation on first
 boot. A transaction or validation failure returns nonzero immediately; it does
 not reboot or automatically retry a partly installed target. Recovery in this
 mode belongs to the installer. `--all` user Flatpak updates and explicit reboot
 or scheduling commands are rejected in the target root.
-
-Codec installation includes system synchronization in both modes, so packages
-from a rolled-over repository are not mixed into an otherwise old OS release.
 
 ## Guided installation, SSDs and recovery storage
 
@@ -935,8 +926,8 @@ low /boot and root space; scriptlet/module-build failure; power loss during
 installation; manual and automatic recovery; repeated updates from a recovered
 root; and updater/Python self-upgrades. Local transaction tests do not replace
 these reboot and hardware tests.
-Also test a full Calamares installation with updates only, codecs only, both,
-and neither selected; the welcome-center launcher; and failed target updates.
+Also test a full Calamares installation with and without updates selected,
+and failed target updates.
 Test application-only updates with applications open, a mixed core/application
 batch, App Center closure during live installation, shutdown inhibition, and
 the restart notice after offline staging.

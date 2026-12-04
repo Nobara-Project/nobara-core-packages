@@ -482,7 +482,7 @@ class KernelWorkflowTests(unittest.TestCase):
         self.assertNotIn("installed_fingerprint", state.read_state(self.root))
         backend.rpm_fingerprint.assert_not_called()
 
-    def test_following_installer_codec_transaction_retains_kernel_expectation(self):
+    def test_following_installer_transaction_retains_kernel_expectation(self):
         from nobara_updater import update_plan as planner
         selection = dict(kernel=KERNEL, entry="normal", loader="grub")
         state.write_state(self.root, dict(self.saved), "installer-complete", installer=True, boot_selection=selection)
@@ -503,7 +503,7 @@ class KernelWorkflowTests(unittest.TestCase):
              patch.object(backend, "TRIGGER", self.root / "system-update"), patch.object(backend.os, "sync"), \
              patch.object(backend.shutil, "copy2", side_effect=copy), \
              patch.object(planner, "prepare_transaction", side_effect=prepare):
-            backend.prepare(self.root, installer=True, codecs=True)
+            backend.prepare(self.root, installer=True)
         prepared = state.read_state(self.root)
         self.assertEqual(prepared["boot_selection"], selection)
         self.assertEqual(prepared["status"], "ready")

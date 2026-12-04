@@ -17,7 +17,7 @@ if "nobara_updater" not in sys.modules:
     sys.modules["nobara_updater"] = package
 
 from nobara_updater import update_backend as backend
-from nobara_updater.update_migrations import add_codec_migration, plan_migrations
+from nobara_updater.update_migrations import plan_migrations
 from nobara_updater.update_plan import validate_removals
 from nobara_updater.update_recovery import replace_subvolume
 from nobara_updater import update_state
@@ -78,15 +78,20 @@ class MigrationTests(unittest.TestCase):
         self.assertNotIn("libnvidia-gpucomp", result.remove)
         self.assertNotIn("libnvidia-gpucomp", result.install)
 
-    def test_codec_transition_preserves_architecture_and_has_no_erase_reinstall_overlap(self):
-        installed = [package("mesa-libgallium"), package("mesa-vulkan-drivers-git"), package("ffmpeg-libs", "i686")]
+    def test_migrations_leave_media_codec_packages_to_rpm_obsoletes(self):
+        # Full-codec builds replace the -free and -freeworld packages through
+        # their own Obsoletes. No updater migration swaps or adds them.
+        installed = [package(name, arch) for name in ("mesa-libgallium", "mesa-libgallium-freeworld",
+                                                       "mesa-vulkan-drivers", "mesa-vulkan-drivers-git",
+                                                       "ffmpeg-free", "libavcodec-freeworld", "libheif-freeworld",
+                                                       "gstreamer1-plugins-bad-freeworld", "noopenh264",
+                                                       "x264-libs", "x265-libs")
+                     for arch in ("x86_64", "i686")]
         plan = plan_migrations(installed)
-        add_codec_migration(plan, installed)
-        self.assertIn("mesa-libgallium.x86_64", plan.remove)
-        self.assertNotIn("mesa-libgallium.i686", plan.remove)
-        self.assertIn("mesa-vulkan-drivers-git-freeworld.x86_64", plan.install)
-        self.assertIn("libavcodec-free.i686", plan.install)
-        self.assertFalse(plan.remove & plan.install)
+        prefixes = ("mesa-", "ffmpeg", "libav", "libsw", "libheif", "gstreamer1-", "noopenh264",
+                    "openh264", "x264", "x265", "mozilla-openh264", "pipewire-codec-aptx")
+        self.assertFalse({spec for spec in plan.remove | plan.install if spec.startswith(prefixes)})
+        self.assertNotIn("enable-codecs", plan.hooks)
 
     def test_essential_or_unplanned_removal_blocks_preparation(self):
         with self.assertRaisesRegex(UpdateError, "essential"):

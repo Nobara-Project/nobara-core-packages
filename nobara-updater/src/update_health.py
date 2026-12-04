@@ -76,7 +76,7 @@ class PackageHealth:
         Let DNF solve missing requirements (including rich dependencies).
         Do not re-request requirements already satisfied by retained or
         incoming RPMs: an explicit provide-install applies repository
-        priorities and can force a different, conflicting codec provider.
+        priorities and can force a different, conflicting provider.
         Requirements of an RPM already being replaced must not pull in its
         obsolete ABI.
         """
