@@ -1,5 +1,5 @@
 #!/bin/bash
-tar -cvzf kde-nobara.tar.gz kde-nobara
+tar -cvzf nobara-community-wallpapers.tar.gz nobara-community-wallpapers
 tar -cvzf nobara-drivers-gtk4.tar.gz nobara-drivers-gtk4
 tar -cvzf nobara-resolve-runtime.tar.gz nobara-resolve-runtime
 tar -cvzf nobara-logos.tar.gz nobara-logos

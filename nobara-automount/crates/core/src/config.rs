@@ -56,6 +56,122 @@ pub fn is_supported_fstype(fstype: &str) -> bool {
     )
 }
 
+/// Filesystems that keep Unix owners on disk: a new one's top folder belongs to
+/// root, so the user cannot write to it until they take ownership. FAT, exFAT
+/// and NTFS are mounted with `uid=`/`gid=` instead and never need it.
+pub fn stores_owners(fstype: &str) -> bool {
+    matches!(
+        fstype.trim().to_ascii_lowercase().as_str(),
+        "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "f2fs"
+    )
+}
+
+/// Whether a mounted filesystem's top folder is in the user's way: it keeps
+/// Unix owners, it is mounted read-write, and the user cannot write to its top
+/// folder.
+pub fn needs_ownership(fstype: &str, read_only: bool, writable: bool) -> bool {
+    stores_owners(fstype) && !read_only && !writable
+}
+
+/// Whether to hand a mounted drive's top folder to the user automatically
+/// (top folder only, no prompt): on top of [`needs_ownership`], the folder must
+/// belong to root (never take a folder from another real user) and the drive
+/// must not look like an operating-system root (`looks_like_os_root`: the
+/// mount root has both `etc` and `usr` directories), whose `/` must stay root's.
+pub fn should_auto_own(
+    fstype: &str,
+    read_only: bool,
+    writable: bool,
+    owner_uid: u32,
+    looks_like_os_root: bool,
+) -> bool {
+    owner_uid == 0 && !looks_like_os_root && needs_ownership(fstype, read_only, writable)
+}
+
+/// Whether `dir` is exactly a managed mount point, `/run/media/<user>/<uuid>`
+/// as [`mountpoint_for`] builds it (any valid user, since an entry may belong
+/// to another account), and so safe to hand to a root `rmdir` once the drive is
+/// off it. Anything else — a relative path, another parent, extra or missing
+/// components, `.`/`..`, an empty component, a NUL — is refused.
+pub fn is_removable_mount_dir(dir: &str) -> bool {
+    if dir.contains('\0') {
+        return false;
+    }
+    let Some(rest) = dir.strip_prefix(MOUNT_ROOT).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [user, uuid] = parts.as_slice() else { return false };
+    valid_user(user) && valid_uuid(uuid) && mountpoint_for(user, uuid) == dir
+}
+
+/// The packaged template that removes an unused mount folder
+/// (`/usr/lib/systemd/system/nobara-automount-rmdir@.service`).
+pub const RMDIR_TEMPLATE: &str = "nobara-automount-rmdir";
+
+/// `systemd-escape --path` for an absolute path without `//`, `.` or `..`
+/// components (which [`is_removable_mount_dir`] guarantees): drop the outer
+/// slashes, `/` becomes `-`, ASCII letters, digits, `:`, `_` and `.` stay
+/// (except a leading `.`), every other byte becomes `\xNN`.
+pub fn escape_path(path: &str) -> String {
+    let trimmed = path.trim_matches('/');
+    if trimmed.is_empty() {
+        return "-".to_string();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    for (i, b) in trimmed.bytes().enumerate() {
+        match b {
+            b'/' => out.push('-'),
+            b'.' if i == 0 => out.push_str("\\x2e"),
+            b if b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.') => {
+                out.push(b as char)
+            }
+            b => out.push_str(&format!("\\x{b:02x}")),
+        }
+    }
+    out
+}
+
+/// The `nobara-automount-rmdir@<escaped dir>.service` instance that removes
+/// `dir`, or `None` if `dir` is not a managed mount point
+/// ([`is_removable_mount_dir`]).
+pub fn rmdir_unit_for(dir: &str) -> Option<String> {
+    is_removable_mount_dir(dir).then(|| format!("{RMDIR_TEMPLATE}@{}.service", escape_path(dir)))
+}
+
+/// Decode the octal escapes (`\040` space, `\011` tab, `\012` newline, `\134`
+/// backslash) the kernel uses for paths in `/proc/self/mountinfo`.
+fn unescape_mountinfo(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
+            let v = u32::from(b[i + 1] - b'0') * 64
+                + u32::from(b[i + 2] - b'0') * 8
+                + u32::from(b[i + 3] - b'0');
+            out.push(v as u8);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether `dir` is a mount point (of anything, autofs included) according to
+/// the text of a `/proc/<pid>/mountinfo` file (field 5 is the mount point).
+pub fn mountinfo_has_mount_point(mountinfo: &str, dir: &str) -> bool {
+    mountinfo
+        .lines()
+        .filter_map(|l| l.split(' ').nth(4))
+        .any(|mp| unescape_mountinfo(mp) == dir)
+}
+
 /// A token safe to interpolate into an fstab `UUID=` source: non-empty, not a
 /// path component (`.`/`..`/contains `/`), and restricted to the characters
 /// real filesystem/LUKS/FAT/NTFS identifiers use.
@@ -349,6 +465,162 @@ mod tests {
         assert!(!o.chars().any(|c| c.is_whitespace()), "{o}");
         assert!(is_managed(&o), "{o}");
         assert!(o.split(',').any(|x| x == "nofail"), "{o}");
+    }
+
+    #[test]
+    fn ownership_is_offered_only_for_unix_filesystems_the_user_cannot_write() {
+        for fs in ["ext4", "EXT3", "ext2", "btrfs", "xfs", "f2fs"] {
+            assert!(stores_owners(fs), "{fs}");
+            assert!(needs_ownership(fs, false, false), "{fs}");
+            assert!(!needs_ownership(fs, false, true), "{fs} writable");
+            assert!(!needs_ownership(fs, true, false), "{fs} read-only");
+        }
+        for fs in ["vfat", "exfat", "ntfs", "ntfs3", "", "swap", "crypto_LUKS"] {
+            assert!(!stores_owners(fs), "{fs}");
+            assert!(!needs_ownership(fs, false, false), "{fs}");
+        }
+    }
+
+    #[test]
+    fn auto_ownership_only_from_root_and_never_for_an_os_root() {
+        assert!(should_auto_own("ext4", false, false, 0, false));
+        assert!(should_auto_own("btrfs", false, false, 0, false));
+        // Owned by another real user: never taken.
+        assert!(!should_auto_own("ext4", false, false, 1001, false));
+        // Looks like an installed system's root.
+        assert!(!should_auto_own("ext4", false, false, 0, true));
+        // Already writable, read-only, or no Unix owners.
+        assert!(!should_auto_own("ext4", false, true, 0, false));
+        assert!(!should_auto_own("ext4", true, false, 0, false));
+        assert!(!should_auto_own("vfat", false, false, 0, false));
+        assert!(!should_auto_own("ntfs", false, false, 0, false));
+    }
+
+    #[test]
+    fn removable_mount_dir_is_exactly_a_managed_mount_point() {
+        assert!(is_removable_mount_dir(
+            "/run/media/tcrider/f0ae54a5-5a47-466b-9a84-00a7a3e4c5de"
+        ));
+        assert!(is_removable_mount_dir("/run/media/other/2D21-7906"));
+        assert!(is_removable_mount_dir(&mountpoint_for("alice", "73DECD07391B8C1A")));
+        for bad in [
+            "",
+            "/",
+            "/run/media",
+            "/run/media/",
+            "/run/media/tcrider",
+            "/run/media/tcrider/",
+            "/run/media//UUID",
+            "/run/media/tcrider/UUID/",
+            "/run/media/tcrider/UUID/sub",
+            "/run/media/tcrider/..",
+            "/run/media/tcrider/.",
+            "/run/media/../UUID",
+            "/run/media/tcrider/../../etc",
+            "/run/media/tcrider/UU ID",
+            "/run/media/tcrider/UUID\0",
+            "/run/media/tc\0rider/UUID",
+            "run/media/tcrider/UUID",
+            "/run/mediaX/tcrider/UUID",
+            "/run/media2/tcrider/UUID",
+            "//run/media/tcrider/UUID",
+            "/home/tcrider/UUID",
+            "/etc/fstab",
+        ] {
+            assert!(!is_removable_mount_dir(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn path_escaping_matches_systemd_escape() {
+        // Expected values from `systemd-escape --path`.
+        assert_eq!(escape_path("/"), "-");
+        assert_eq!(escape_path("/run/media/me/0486c248-5bcb"), "run-media-me-0486c248\\x2d5bcb");
+        assert_eq!(escape_path("/run/media/a.b/2D21-7906"), "run-media-a.b-2D21\\x2d7906");
+        assert_eq!(escape_path("/run/media/u/x:y_z"), "run-media-u-x:y_z");
+        assert_eq!(escape_path("/.hidden/a b"), "\\x2ehidden-a\\x20b");
+    }
+
+    #[test]
+    fn rmdir_unit_is_the_packaged_template_for_managed_dirs_only() {
+        assert_eq!(
+            rmdir_unit_for("/run/media/me/0486c248-5bcb").as_deref(),
+            Some("nobara-automount-rmdir@run-media-me-0486c248\\x2d5bcb.service")
+        );
+        assert_eq!(
+            rmdir_unit_for("/run/media/tcrider/73DECD07391B8C1A").as_deref(),
+            Some("nobara-automount-rmdir@run-media-tcrider-73DECD07391B8C1A.service")
+        );
+        for bad in ["/", "/run/media/me", "/run/media/me/../x", "/etc/x/y", "/run/media/me/a/b"] {
+            assert_eq!(rmdir_unit_for(bad), None, "{bad:?}");
+        }
+    }
+
+    /// Runs the packaged root helper (as whoever runs the tests) on paths
+    /// it must refuse before it touches anything: wrong form (exit 2) or, for
+    /// a well-formed path, a folder that does not exist (exit 3).
+    #[test]
+    fn rmdir_helper_refuses_bad_paths() {
+        let helper = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nobara-automount/usr/libexec/nobara-automount-rmdir"
+        );
+        let run = |args: &[&str]| {
+            std::process::Command::new("/bin/sh")
+                .arg(helper)
+                .args(args)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .status()
+                .expect("run helper")
+                .code()
+        };
+        for bad in [
+            "",
+            "/",
+            "/run/media",
+            "/run/media/",
+            "/run/media/me",
+            "/run/media/me/",
+            "/run/media//UUID",
+            "/run/media/me/UUID/sub",
+            "/run/media/me/..",
+            "/run/media/me/.",
+            "/run/media/../UUID",
+            "/run/media/me/../../etc",
+            "/run/media/me/UU ID",
+            "/run/media/me/-rf",
+            "/run/media/-me/UUID",
+            "/run/media/me/UU*ID",
+            "run/media/me/UUID",
+            "/run/mediaX/me/UUID",
+            "//run/media/me/UUID",
+            "/etc/fstab",
+            "/home/me/x",
+        ] {
+            assert_eq!(run(&[bad]), Some(2), "{bad:?}");
+        }
+        assert_eq!(run(&[]), Some(2));
+        assert_eq!(run(&["/run/media/me/a", "/run/media/me/b"]), Some(2));
+        assert_eq!(
+            run(&["/run/media/nobara-automount-test-nobody/0000-0000-not-here"]),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn mountinfo_mount_point_lookup() {
+        let mi = "\
+22 1 0:21 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw\n\
+97 30 0:52 / /run/media/tcrider/ABCD-1234 rw,relatime shared:50 - autofs systemd-1 rw,fd=60\n\
+98 30 8:17 / /run/media/tcrider/My\\040Drive rw,nosuid shared:51 - ext4 /dev/sdb1 rw\n";
+        assert!(mountinfo_has_mount_point(mi, "/"));
+        assert!(mountinfo_has_mount_point(mi, "/run/media/tcrider/ABCD-1234"));
+        assert!(mountinfo_has_mount_point(mi, "/run/media/tcrider/My Drive"));
+        assert!(!mountinfo_has_mount_point(mi, "/run/media/tcrider/My\\040Drive"));
+        assert!(!mountinfo_has_mount_point(mi, "/run/media/tcrider/ABCD"));
+        assert!(!mountinfo_has_mount_point(mi, "/run/media/tcrider"));
+        assert!(!mountinfo_has_mount_point("", "/"));
     }
 
     #[test]

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Run as root by nobara-automount-rmdir@.service (ExecStart=... %f) when the
+# Drive Mount Manager turns auto-mount off for a drive: removes the drive's
+# empty mount folder /run/media/<user>/<uuid>, which systemd created as root
+# for the x-systemd.automount fstab entry. A leftover folder makes udisks2
+# mount the drive at "<uuid>1" the next time a file manager mounts it.
+#
+# The polkit rule 60-nobara-automount.rules lets an active local wheel user
+# start this unit without a password, so this script trusts nothing about its
+# argument. It removes the folder only when ALL of these hold, and otherwise
+# exits non-zero without touching anything:
+#   - it is exactly /run/media/<user>/<uuid> (the same rules as
+#     config::is_removable_mount_dir in nobara-mount-core);
+#   - it is a real directory, not a symlink;
+#   - nothing is mounted on it (/proc/self/mountinfo and mountpoint -q);
+# and then rmdir itself refuses a folder that is not empty.
+set -u
+dir=${1:-}
+[ $# -eq 1 ] || exit 2
+
+case $dir in
+    /run/media/*/*) ;;
+    *) exit 2 ;;
+esac
+rest=${dir#/run/media/}
+user=${rest%%/*}
+uuid=${rest#*/}
+
+# user: what a login name uses; uuid: what filesystem, FAT and NTFS
+# identifiers use. Neither may be empty, "." or "..", or contain "/".
+case $user in
+    '' | . | .. | -* | *[!A-Za-z0-9._-]*) exit 2 ;;
+esac
+case $uuid in
+    '' | . | .. | -* | *[!A-Za-z0-9_:.-]*) exit 2 ;;
+esac
+
+[ -L "$dir" ] && exit 3
+[ -d "$dir" ] || exit 3
+
+# Mount points in mountinfo are octal-escaped (\040 for a space); a valid
+# path has no characters that need escaping, so compare it as is.
+mountinfo=/proc/self/mountinfo
+[ -r "$mountinfo" ] || exit 4
+if LC_ALL=C awk -v d="$dir" '$5 == d { found = 1 } END { exit found ? 0 : 1 }' "$mountinfo"; then
+    exit 4
+fi
+if mountpoint -q -- "$dir"; then
+    exit 4
+fi
+
+exec rmdir -- "$dir"

@@ -56,7 +56,7 @@ nvidia-persistenced
 nvidia-settings
 
 [desktop environment]
-# 228 entries
+# 226 entries
 aajohan-comfortaa-fonts
 adobe-source-code-pro-fonts
 adw-gtk3
@@ -148,8 +148,6 @@ kde-connect
 kde-gtk-config
 kde-inotify-survey
 kde-l10n
-kde-nobara
-kde-nobara-plasmalogin
 kde-partitionmanager
 kde-runtime
 kde-settings-pulseaudio
@@ -604,4 +602,4 @@ winetricks
 words
 zip
 
-# Total unique packages: 564
+# Total unique packages: 562

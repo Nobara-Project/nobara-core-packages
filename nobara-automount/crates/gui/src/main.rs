@@ -55,6 +55,9 @@ struct Ui {
     gid: u32,
     /// The user's Desktop directory, for drive shortcuts.
     desktop_dir: PathBuf,
+    /// UUIDs whose top folder this run already tried to take ownership of, so
+    /// a dismissed or failed polkit prompt is not repeated on every refresh.
+    ownership_tried: std::cell::RefCell<HashSet<String>>,
 }
 
 fn current_user() -> (String, u32, u32) {
@@ -108,6 +111,7 @@ fn build_ui(app: &adw::Application) {
         uid,
         gid,
         desktop_dir,
+        ownership_tried: std::cell::RefCell::new(HashSet::new()),
     });
 
     {
@@ -181,6 +185,44 @@ fn is_system_mount(mp: &str) -> bool {
     ROOTS.iter().any(|r| p.starts_with(r))
 }
 
+/// The mount point of a mounted drive whose top folder should be handed to
+/// the user automatically: a non-system mount whose top folder belongs to root
+/// and is not writable by the user, on a read-write filesystem that keeps Unix
+/// owners (ext4, btrfs, xfs, f2fs: created by root, so owned by root), and
+/// that does not look like an operating-system root (`etc` + `usr`). `None`
+/// when there is nothing to do.
+fn auto_ownership_target(d: &DeviceInfo) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    d.mount_points.iter().find(|m| !is_system_mount(m)).filter(|mp| {
+        let Ok(path) = std::ffi::CString::new(mp.as_bytes()) else { return false };
+        let Ok(meta) = std::fs::metadata(mp.as_str()) else { return false };
+        // SAFETY: `path` is a valid C string and `stat` is a plain out-buffer.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let read_only = unsafe { libc::statvfs(path.as_ptr(), &mut stat) } == 0
+            && stat.f_flag & libc::ST_RDONLY != 0;
+        // SAFETY: `path` is a valid C string.
+        let writable = unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0;
+        let root = std::path::Path::new(mp.as_str());
+        let os_root = root.join("etc").is_dir() && root.join("usr").is_dir();
+        config::should_auto_own(&d.fstype, read_only, writable, meta.uid(), os_root)
+    }).cloned()
+}
+
+/// On a worker thread: take ownership of `dev`'s top folder (top folder only)
+/// if [`auto_ownership_target`] says so. `None` when nothing was attempted.
+fn auto_take_ownership(u: &Udisks, dev: &DeviceInfo) -> Option<Result<(), Error>> {
+    auto_ownership_target(dev)?;
+    Some(u.take_ownership(dev, false))
+}
+
+/// Toast an automatic ownership failure (a dismissed prompt stays quiet).
+fn report_ownership(ui: &Ui, res: Option<Result<(), Error>>) {
+    match res {
+        Some(Err(Error::AuthDismissed)) | Some(Ok(())) | None => {}
+        Some(Err(e)) => ui.toast(&format!("Failed: {e}")),
+    }
+}
+
 fn pretty_title(d: &DeviceInfo) -> String {
     if !d.label.is_empty() {
         d.label.clone()
@@ -202,15 +244,36 @@ fn subtitle(d: &DeviceInfo) -> String {
 
 /// Enumerate devices on a worker thread and rebuild the UI on the main loop.
 fn refresh(ui: Rc<Ui>) {
+    let tried = ui.ownership_tried.borrow().clone();
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        let res = Udisks::system().and_then(|u| u.list_devices());
+        let res = Udisks::system().and_then(|u| {
+            let devices = u.list_devices()?;
+            // Drives we manage that are mounted with a root-owned top folder:
+            // hand it to the user (once per drive per run).
+            let mut owned = Vec::new();
+            for d in devices.iter().filter(|d| d.managed() && d.is_mounted()) {
+                if tried.contains(&d.uuid) || owned.iter().any(|(id, _)| id == &d.uuid) {
+                    continue;
+                }
+                if let Some(r) = auto_take_ownership(&u, d) {
+                    owned.push((d.uuid.clone(), r));
+                }
+            }
+            Ok((devices, owned))
+        });
         let _ = tx.send_blocking(res);
     });
 
     glib::spawn_future_local(async move {
         match rx.recv().await {
-            Ok(Ok(devices)) => populate(&ui, devices),
+            Ok(Ok((devices, owned))) => {
+                for (uuid, r) in owned {
+                    ui.ownership_tried.borrow_mut().insert(uuid);
+                    report_ownership(&ui, Some(r));
+                }
+                populate(&ui, devices)
+            }
             Ok(Err(e)) => ui.toast(&format!("Could not read drives: {e}")),
             Err(_) => {}
         }
@@ -419,10 +482,13 @@ fn toggle_mount(ui: Rc<Ui>, dev: DeviceInfo, enable: bool) {
     let uuid = dev.uuid.clone();
     let fstype = dev.fstype.clone();
     let desktop_dir = ui.desktop_dir.clone();
+    let may_own = enable && !ui.ownership_tried.borrow().contains(&uuid);
 
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        let res = (|| -> Result<&'static str, Error> {
+        // The result of an automatic take-ownership attempt, if one was made.
+        type Owned = Option<Result<(), Error>>;
+        let res = (|| -> Result<(&'static str, Owned), Error> {
             let u = Udisks::system()?;
             if enable {
                 if !config::valid_uuid(&uuid) || !config::valid_user(&user) {
@@ -445,14 +511,22 @@ fn toggle_mount(ui: Rc<Ui>, dev: DeviceInfo, enable: bool) {
                         let dev = u.find_by_uuid(&uuid)?;
                         let _ = u.mount(&dev);
                     } else {
-                        return Ok(
+                        return Ok((
                             "Auto-mount enabled; drive moves to the managed path after reboot",
-                        );
+                            None,
+                        ));
                     }
                 } else if !dev.is_mounted() {
                     u.mount(&dev)?;
                 }
-                Ok("Auto-mount enabled")
+                // A new ext4/btrfs/xfs/f2fs drive's top folder belongs to root:
+                // hand it to the user right away so they can write to it.
+                let owned = if may_own {
+                    u.find_by_uuid(&uuid).ok().and_then(|d| auto_take_ownership(&u, &d))
+                } else {
+                    None
+                };
+                Ok(("Auto-mount enabled", owned))
             } else {
                 let dev = u.find_by_uuid(&uuid)?;
                 // Remove the entry first so a busy drive can still be disabled.
@@ -476,9 +550,10 @@ fn toggle_mount(ui: Rc<Ui>, dev: DeviceInfo, enable: bool) {
                     match u.unmount(&dev) {
                         Ok(()) => {}
                         Err(Error::DeviceBusy) => {
-                            return Ok(
+                            return Ok((
                                 "Auto-mount disabled; drive stays mounted until reboot (in use)",
-                            );
+                                None,
+                            ));
                         }
                         Err(_) => {}
                     }
@@ -494,8 +569,30 @@ fn toggle_mount(ui: Rc<Ui>, dev: DeviceInfo, enable: bool) {
                             let _ = sd.stop_unit(&m, "replace");
                         }
                     }
+                    // Like mounting creates the folder, unmounting removes it: a
+                    // leftover root-owned, empty mount point would make udisks
+                    // mount the drive at "<uuid>1" next time. Only once the drive
+                    // is really off it (stopping units only queues jobs, so give
+                    // them a moment); remove_mount_dir re-validates the path and
+                    // rmdir refuses anything non-empty.
+                    let still_mounted = u
+                        .find_by_uuid(&uuid)
+                        .map(|d| d.is_mounted())
+                        .unwrap_or(false);
+                    if !still_mounted {
+                        for dir in &removed_dirs {
+                            if config::is_removable_mount_dir(dir)
+                                && systemd::wait_not_mount_point(
+                                    dir,
+                                    std::time::Duration::from_secs(3),
+                                )
+                            {
+                                let _ = sd.remove_mount_dir(dir);
+                            }
+                        }
+                    }
                 }
-                Ok("Auto-mount disabled")
+                Ok(("Auto-mount disabled", None))
             }
         })();
         let _ = tx.send_blocking(res);
@@ -503,7 +600,13 @@ fn toggle_mount(ui: Rc<Ui>, dev: DeviceInfo, enable: bool) {
 
     glib::spawn_future_local(async move {
         match rx.recv().await {
-            Ok(Ok(msg)) => ui.toast(msg),
+            Ok(Ok((msg, owned))) => {
+                ui.toast(msg);
+                if owned.is_some() {
+                    ui.ownership_tried.borrow_mut().insert(dev.uuid.clone());
+                }
+                report_ownership(&ui, owned);
+            }
             // A cancelled auth prompt is not an error worth a toast.
             Ok(Err(Error::AuthDismissed)) => {}
             Ok(Err(e)) => ui.toast(&format!("Failed: {e}")),

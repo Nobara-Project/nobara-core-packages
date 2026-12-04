@@ -73,6 +73,7 @@ trait Block {
 trait Filesystem {
     fn mount(&self, options: HashMap<String, Value<'_>>) -> zbus::Result<String>;
     fn unmount(&self, options: HashMap<String, Value<'_>>) -> zbus::Result<()>;
+    fn take_ownership(&self, options: HashMap<String, Value<'_>>) -> zbus::Result<()>;
 
     #[zbus(property)]
     fn mount_points(&self) -> zbus::Result<Vec<Vec<u8>>>;
@@ -310,6 +311,28 @@ impl Udisks {
                 other => Err(other),
             },
         }
+    }
+
+    /// Give the calling user ownership of a mounted filesystem's top folder
+    /// (`recursive`: and of everything inside it), through udisks's
+    /// `Filesystem.TakeOwnership` (polkit action
+    /// `org.freedesktop.udisks2.filesystem-take-ownership`, which prompts for
+    /// admin). Only for filesystems that store Unix owners (see
+    /// [`config::stores_owners`]); udisks itself refuses the others.
+    pub fn take_ownership(&self, dev: &DeviceInfo, recursive: bool) -> Result<()> {
+        if !dev.has_filesystem {
+            return Err(Error::MissingInterface(dev.device.clone(), "Filesystem"));
+        }
+        if !config::stores_owners(&dev.fstype) {
+            return Err(Error::InvalidInput(format!(
+                "{} ({}) has no Unix file owners to change",
+                dev.device, dev.fstype
+            )));
+        }
+        let fs = self.fs_proxy(&dev.object_path)?;
+        let mut options: HashMap<String, Value<'_>> = HashMap::new();
+        options.insert("recursive".to_string(), Value::from(recursive));
+        fs.take_ownership(options).map_err(Error::from_method)
     }
 
     /// Unlock a LUKS container, returning the cleartext device's object path.

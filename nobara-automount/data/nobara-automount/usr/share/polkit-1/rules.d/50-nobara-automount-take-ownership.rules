@@ -1,0 +1,22 @@
+// Let local, active administrators take ownership of a mounted drive's top
+// folder without a password: nobara-automount makes a new Linux drive (ext4,
+// btrfs, xfs, f2fs, whose top folder belongs to root) writable on its own.
+// Only for drives mounted under /run/media or /media: udisks2 does not refuse
+// system file systems, so the checker keeps "/", /home, /boot and the like
+// behind the normal admin prompt.
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.udisks2.filesystem-take-ownership" ||
+        !subject.local || !subject.active || !subject.isInGroup("wheel")) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var device = action.lookup("device");
+    if (!device) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    try {
+        polkit.spawn(["/usr/libexec/nobara-automount-take-ownership-check", device]);
+        return polkit.Result.YES;
+    } catch (error) {
+        return polkit.Result.NOT_HANDLED;
+    }
+});

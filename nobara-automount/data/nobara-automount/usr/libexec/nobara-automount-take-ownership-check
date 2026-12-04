@@ -1,0 +1,60 @@
+#!/bin/sh
+# Run by polkitd (polkit.spawn in 50-nobara-automount-take-ownership.rules) before it lets
+# an administrator take ownership of a drive's top folder without a password.
+# Exit 0 only when the block device is mounted, and every mount of it is a
+# removable-media mount point: /run/media/<user>/<name> or /media/<user>/<name>.
+# Anything else (/, /home, /boot, /mnt/..., not mounted, unknown) exits 1 and
+# polkit falls back to the normal admin prompt. udisks2 itself does not refuse
+# system file systems, so without this check the rule would hand out "/".
+#
+# polkitd runs sandboxed (PrivateDevices: no /dev nodes), so the device's other
+# names come from sysfs and the mounts from /proc/self/mountinfo.
+# NOBARA_OWNERSHIP_MOUNTINFO / NOBARA_OWNERSHIP_SYSFS are for tests only.
+set -u
+dev=${1:-}
+mountinfo=${NOBARA_OWNERSHIP_MOUNTINFO:-/proc/self/mountinfo}
+sysfs=${NOBARA_OWNERSHIP_SYSFS:-/sys/class/block}
+
+case $dev in
+    /dev/?*) ;;
+    *) exit 1 ;;
+esac
+case $dev in
+    *[!A-Za-z0-9/_.:+-]* | *..* | *//*) exit 1 ;;
+esac
+
+# The names the device may be mounted under: /dev/dm-N <-> /dev/mapper/<name>.
+names=$dev
+base=${dev#/dev/}
+case $base in
+    mapper/*)
+        wanted=${base#mapper/}
+        for d in "$sysfs"/dm-*; do
+            [ -r "$d/dm/name" ] || continue
+            if [ "$(cat "$d/dm/name")" = "$wanted" ]; then
+                names="$names /dev/${d##*/}"
+            fi
+        done
+        ;;
+    */*) ;;
+    *)
+        if [ -r "$sysfs/$base/dm/name" ]; then
+            names="$names /dev/mapper/$(cat "$sysfs/$base/dm/name")"
+        fi
+        ;;
+esac
+
+# Every mount whose source is one of the names (btrfs subvolumes included:
+# they all list the device as source). Mount points stay octal-escaped, so a
+# "/" in one is always a path separator.
+LC_ALL=C awk -v names="$names" '
+    BEGIN { n = split(names, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1; found = 0; bad = 0 }
+    {
+        sep = 0
+        for (i = 7; i <= NF; i++) if ($i == "-") { sep = i; break }
+        if (!sep || !(($(sep + 2)) in want)) next
+        found = 1
+        if ($5 !~ /^\/run\/media\/[^\/]+\/[^\/]+$/ && $5 !~ /^\/media\/[^\/]+\/[^\/]+$/) bad = 1
+    }
+    END { exit (found && !bad) ? 0 : 1 }
+' "$mountinfo"

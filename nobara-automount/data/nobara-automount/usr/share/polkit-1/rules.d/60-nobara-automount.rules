@@ -2,7 +2,8 @@
 //
 // Lets an administrator physically at the machine mount, unmount and unlock
 // their own data drives through udisks without a password, and lets the
-// manager clear the automount units it generates — while STILL requiring admin
+// manager clear the automount units it generates and the empty mount folders
+// they leave behind — while STILL requiring admin
 // authentication to change persistent system configuration (writing/removing
 // the /etc/fstab entry, i.e. enabling/disabling auto-mount).
 //
@@ -37,11 +38,26 @@ polkit.addRule(function(action, subject) {
     // MUST be checked too: systemd uses this same action + "unit" detail for
     // starting a caller-named transient unit, so matching the name alone would
     // let a caller start a unit it named to match the pattern.
+    //
+    // Also allow STARTING instances of the packaged template
+    // nobara-automount-rmdir@.service, which removes a drive's leftover empty
+    // mount folder after auto-mount is turned off. This one is safe because the
+    // unit's command is fixed by the package (ExecStart=
+    // /usr/libexec/nobara-automount-rmdir %f): the caller only picks the
+    // instance, i.e. the path, and the helper refuses everything except an
+    // empty, unmounted /run/media/<user>/<uuid> folder. A caller cannot swap in
+    // its own command by starting a transient unit of the same name either:
+    // systemd refuses a transient unit whose name already has a unit file (the
+    // template), and changing unit properties is a different verb.
     if (action.id == "org.freedesktop.systemd1.manage-units") {
         var unit = action.lookup("unit");
         var verb = action.lookup("verb");
         if (unit && (verb == "stop" || verb == "reset-failed") &&
             /^run-media-.*\.(mount|automount)$/.test(unit)) {
+            return polkit.Result.YES;
+        }
+        if (unit && verb == "start" &&
+            /^nobara-automount-rmdir@run-media-[^\/]+\.service$/.test(unit)) {
             return polkit.Result.YES;
         }
         return polkit.Result.NOT_HANDLED;

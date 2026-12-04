@@ -1,0 +1,32 @@
+# Removes the empty mount folder of a drive whose auto-mount was just turned
+# off in the Nobara Drive Mount Manager. The instance is the path-escaped
+# folder (systemd-escape --path /run/media/<user>/<uuid>), so %f is the folder
+# again. The helper refuses anything but an empty, unmounted
+# /run/media/<user>/<uuid> folder. Started on demand only; no [Install].
+[Unit]
+Description=Remove unused drive mount folder %f
+Documentation=man:systemd-escape(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nobara-automount-rmdir %f
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/run/media
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
