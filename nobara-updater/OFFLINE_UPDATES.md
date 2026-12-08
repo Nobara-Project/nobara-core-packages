@@ -773,7 +773,9 @@ saved after successful installation validation. An unchanged inventory reuses
 the dependency/duplicate check already completed before reboot; a changed or
 missing inventory record requires a fresh check. Release, selected kernel,
 running-kernel modules and display-manager checks still apply. The
-display-manager check applies only when the boot is starting graphical.target:
+display-manager check applies only when the boot is starting graphical.target
+(the target is active or has a queued start job; during boot it is still
+inactive, because it waits for multi-user.target and so for confirmation):
 a headless install that boots multi-user.target (as its default or from the
 kernel command line) with a login manager still enabled is not failed, and
 rolled back, for a login manager systemd never starts. The confirmation

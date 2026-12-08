@@ -431,14 +431,27 @@ class KernelWorkflowTests(unittest.TestCase):
         self.assertEqual(state.read_state(self.root)["status"], "complete")
 
     def test_graphical_boot_detection_follows_graphical_target_state(self):
-        for active_state, expected in (("active", True), ("activating", True), ("inactive", False), ("", False)):
+        show = ["systemctl", "show", "--value", "--property=ActiveState", "graphical.target"]
+        jobs = ["systemctl", "list-jobs", "--no-legend", "--no-pager", "graphical.target"]
+        for active_state in ("active", "activating", "reloading"):
             with self.subTest(active_state=active_state), \
                  patch.object(backend.subprocess, "run", return_value=Mock(stdout=active_state + "\n")) as systemctl:
+                self.assertTrue(backend.booting_graphical())
+            systemctl.assert_called_once_with(show, capture_output=True, text=True, check=True, timeout=30)
+        # During boot multi-user.target waits for confirmation, so a graphical
+        # boot shows an inactive target with a queued start job (issue #176).
+        for queued, expected in (("  1405 graphical.target start waiting\n", True),
+                                 ("1405 graphical.target stop waiting\n", False),
+                                 ("", False)):
+            with self.subTest(queued=queued), \
+                 patch.object(backend.subprocess, "run",
+                              side_effect=[Mock(stdout="inactive\n"), Mock(stdout=queued)]) as systemctl:
                 self.assertIs(backend.booting_graphical(), expected)
-            systemctl.assert_called_once_with(["systemctl", "show", "--value", "--property=ActiveState", "graphical.target"],
-                                              capture_output=True, text=True, check=True, timeout=30)
-        with patch.object(backend.subprocess, "run", side_effect=backend.subprocess.CalledProcessError(1, "systemctl")):
-            self.assertTrue(backend.booting_graphical())
+            self.assertEqual([call.args[0] for call in systemctl.call_args_list], [show, jobs])
+        for failure in ([backend.subprocess.CalledProcessError(1, "systemctl")],
+                        [Mock(stdout="inactive\n"), backend.subprocess.TimeoutExpired("systemctl", 30)]):
+            with patch.object(backend.subprocess, "run", side_effect=failure):
+                self.assertTrue(backend.booting_graphical())
 
     def test_changed_and_legacy_inventories_still_require_dependency_check(self):
         for fingerprint in ("different-packages", None):

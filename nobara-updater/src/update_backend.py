@@ -1466,17 +1466,28 @@ def booting_graphical() -> bool:
     A headless install can keep its login manager enabled while booting
     multi-user.target (set as default or chosen on the kernel command line).
     systemd then never starts the login manager, which is not an update
-    failure. The confirmation service runs after display-manager.service, so
-    on a graphical boot the target is already active or activating here.
+    failure.
+
+    Targets never report "activating". The confirmation service is wanted
+    by multi-user.target, which graphical.target is ordered after, so during
+    boot graphical.target is still inactive with only a queued start job.
+    That job, not the active state, is what marks a graphical boot. An active
+    graphical.target covers a later manual confirm-update.
     """
     try:
         result = subprocess.run(["systemctl", "show", "--value", "--property=ActiveState", "graphical.target"],
                                 capture_output=True, text=True, check=True, timeout=30)
+        state = result.stdout.strip()
+        if state in {"active", "activating", "reloading"}:
+            return True
+        jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend", "--no-pager", "graphical.target"],
+                              capture_output=True, text=True, check=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as error:
         LOG.warning("Could not read the boot target state; requiring the login manager: %s", error)
         return True
-    state = result.stdout.strip()
-    if state in {"active", "activating", "reloading"}:
+    # Lines are "JOB UNIT TYPE STATE"; a queued stop is not a graphical boot.
+    if any(line.split()[1:3] == ["graphical.target", "start"] for line in jobs.stdout.splitlines()):
         return True
-    LOG.info("This boot is not starting graphical.target (%s); the login manager check is skipped.", state or "unknown")
+    LOG.info("This boot is not starting graphical.target (%s, no start job queued); "
+             "the login manager check is skipped.", state or "unknown")
     return False
