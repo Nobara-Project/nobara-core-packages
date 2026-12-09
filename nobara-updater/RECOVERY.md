@@ -17,6 +17,33 @@ offline installation or an earlier recovery session instead. If support needs
 additional journals, first share `journalctl --list-boots` so the correct boot
 can be identified. Older updater versions may not have saved these excerpts.
 
+## Which systems get automatic rollback
+
+Before installing a system update, the updater saves a snapshot of the
+installed system so that a failed installation can restart into it. That needs:
+
+- a Btrfs root on a subvolume (the Nobara installer's `@`), or an ext4/XFS root
+  on a linear LVM logical volume;
+- a separate `/boot` filesystem;
+- GRUB with BLS entries and `GRUB_DEFAULT=saved` in `/etc/default/grub`;
+- no separate mount for system state such as `/usr`, `/etc` or `/var`.
+
+A default Nobara installation meets these. To check yours:
+
+```sh
+findmnt -o FSTYPE,FSROOT /    # Btrfs: FSROOT must be a subvolume such as /@, not /
+findmnt /boot                 # must be its own filesystem
+grep '^GRUB_DEFAULT' /etc/default/grub    # must be saved
+```
+
+A flat Btrfs root (the top-level subvolume, for example from an rsync copy)
+or `GRUB_DEFAULT=0` disables rollback. Updates still install, and the updater
+says when an update is prepared or scheduled that rollback is unavailable and
+why. If such an update fails, see
+[If installation failed without automatic rollback](#if-installation-failed-without-automatic-rollback).
+Converting an existing layout is not supported; reinstall with the Nobara
+installer to get rollback.
+
 ## If automatic rollback restored your previous system
 
 For updates that require restarting, when automatic rollback is available:
@@ -243,6 +270,13 @@ when you have decided against the previous system: the snapshot is removed.
 
 ## If installation failed without automatic rollback
 
+If the installation fails while the computer is restarting, it stops at a
+maintenance screen. The update will not run again, so restart: enter the root
+password and run `systemctl reboot`, or press Ctrl+Alt+Delete 7 times within 2
+seconds. The system then starts normally. If the newest kernel does not start,
+choose an older one in the GRUB menu (press Esc while the computer starts if
+the menu is hidden). Recovery media is only needed if no boot entry starts.
+
 Reaching the desktop does not confirm that installation completed. Some
 packages may have changed, and automatic retries remain blocked.
 
@@ -256,7 +290,9 @@ error. Rebooting alone does not repair or retry the failed installation.
 
 After repairs, run **`sudo nobara-sync retry-update`**. This explicitly
 acknowledges the repair, checks the RPM database and installed dependencies,
-and prepares a new transaction from the current system. If checks fail, the
+rebuilds and checks the modules, initramfs and boot entries of every installed
+kernel (the failed installation never finished them), and prepares a new
+transaction from the current system. If checks fail, the
 failed state remains blocked. The previous failure state and logs are kept.
 Restart only if the updater requests it. This command is for a failed
 installation without a created rollback snapshot; after booting a recovery

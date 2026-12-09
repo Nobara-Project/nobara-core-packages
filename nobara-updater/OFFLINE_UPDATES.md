@@ -622,7 +622,10 @@ Without installer/administrator settings, the defaults are `live_updates: true`,
 Attempts must be 1–5. Deterministic policy/validation failures are not retried.
 Only preparation can retry. An interrupted or failed installation blocks a new
 update until recovery; it is never silently rerun. Without a supported recovery
-snapshot, an offline installation failure enters emergency recovery.
+snapshot, an offline installation failure stops at the emergency shell with
+restart instructions; the next boot starts normally and reports the failure at
+the desktop. `prepare-update`, scheduling and the App Center state when a
+prepared update has no automatic rollback.
 
 This is not an atomic filesystem deployment. RPM transactions can partially
 apply, and a power failure, full Btrfs metadata allocation, or bootloader/disk

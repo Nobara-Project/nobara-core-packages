@@ -109,6 +109,27 @@ class StateTests(unittest.TestCase):
             backend.check_installed_system(preparing=True)
         run.assert_called_once_with(["rpm", "--verifydb"])
 
+    def test_prepared_update_without_rollback_says_so_before_the_restart(self):
+        reason = "Automatic recovery needs a Btrfs root subvolume or an ext4/XFS root on LVM."
+        for status in ("ready", "scheduled"):
+            with self.subTest(status=status):
+                message = update_state.status_message(dict(status=status, recovery={"available": False, "reason": reason}))
+                self.assertIn("no automatic rollback (Automatic recovery needs a Btrfs root subvolume", message)
+                self.assertIn("LVM): if the update fails", message)
+                self.assertIn("/usr/share/nobara-updater/RECOVERY.md", message)
+
+    def test_rollback_note_only_for_prepared_offline_updates_without_rollback(self):
+        unavailable = {"available": False, "reason": "test"}
+        for state in (dict(status="ready", recovery={"available": True}),
+                      dict(status="scheduled", recovery={"available": True}),
+                      dict(status="ready"),
+                      dict(status="ready", recovery=unavailable, execution={"mode": "live"}),
+                      dict(status="ready", recovery=unavailable, installer=True),
+                      dict(status="complete", recovery=unavailable),
+                      dict(status="interrupted", started=True, recovery=unavailable)):
+            with self.subTest(state=state):
+                self.assertNotIn("no automatic rollback", update_state.status_message(state))
+
     def test_retry_still_requires_installed_system_to_be_healthy(self):
         with patch.object(backend, "run") as run:
             backend.check_installed_system()
@@ -207,6 +228,9 @@ class WorkflowTests(unittest.TestCase):
         patch.object(backend, "check_installed_system").start()
         patch.object(backend, "prune_kernel_packages").start()
         patch.object(backend, "maintain_btrfs_root", return_value=True).start()
+        # retry_failed rebuilds boot files; tests of validate_boot itself use the original
+        self.real_validate_boot = backend.validate_boot
+        self.validate_boot = patch.object(backend, "validate_boot", return_value=[]).start()
 
     def test_noop_update_still_cleans_excess_kernels_from_prior_updates(self):
         write_state(self.root, self.state, "unchanged")
@@ -288,6 +312,32 @@ class WorkflowTests(unittest.TestCase):
         with patch("nobara_updater.update_plan.prepare_transaction", return_value={"empty": True}):
             backend.prepare(self.root)
         self.assertNotEqual(read_state(self.root)["job"], archived["job"])
+
+    def test_retry_rebuilds_boot_files_of_every_kernel_before_clearing_failure(self):
+        # A kernel whose install scriptlet failed never got finalize's modules,
+        # initramfs and boot entry, although the running kernel boots.
+        write_state(self.root, self.state, "interrupted", started=True, preserved_kernels=["7.3.4-200.nobara.fc44.x86_64"])
+        backend.retry_failed(self.root)
+        self.validate_boot.assert_called_once_with([], rebuild_all=True,
+                                                   preserved_kernels=["7.3.4-200.nobara.fc44.x86_64"])
+        self.assertEqual(read_state(self.root)["status"], "idle")
+
+    def test_retry_keeps_failure_if_boot_files_cannot_be_rebuilt(self):
+        write_state(self.root, self.state, "failed", started=True)
+        before = read_state(self.root)
+        self.validate_boot.side_effect = UpdateError("dracut failed")
+        with self.assertRaisesRegex(UpdateError, "dracut failed"):
+            backend.retry_failed(self.root)
+        self.assertEqual(read_state(self.root), before)
+        self.assertFalse((self.job / "failed-state.json").exists())
+
+    def test_retry_reports_skipped_hand_installed_dkms_modules(self):
+        write_state(self.root, self.state, "failed", started=True)
+        skipped = [dict(name="gpu-unlock", version="1.1.1", kernel="7.3.8-201.nobara.fc44.x86_64")]
+        self.validate_boot.return_value = skipped
+        with patch.object(backend, "publish_dkms_notice") as notice:
+            backend.retry_failed(self.root)
+        notice.assert_called_once_with("a" * 32, skipped)
 
     def test_retry_keeps_failure_if_repairs_are_incomplete(self):
         write_state(self.root, self.state, "failed", started=True)
@@ -477,6 +527,17 @@ class WorkflowTests(unittest.TestCase):
             select.assert_not_called()
         self.assertEqual(read_state(self.root)["status"], "interrupted")
 
+    def test_failure_without_rollback_says_how_to_restart_instead_of_recovery_media_first(self):
+        write_state(self.root, self.state, "installing", started=True, error="dnf5 failed")
+        with self.assertRaises(UpdateError) as raised:
+            backend.recover(self.root)
+        message = str(raised.exception)
+        for text in ("will not run again", "systemctl reboot", "Ctrl+Alt+Delete", "older one in the GRUB menu",
+                     "retry-update", "recovery media only if no boot entry starts"):
+            self.assertIn(text, message)
+        # The original failure stays the recorded error
+        self.assertEqual(read_state(self.root)["error"], "dnf5 failed")
+
     def test_zero_exit_does_not_hide_noncritical_rpm_scriptlet_failure(self):
         process = Mock(stdout=io.StringIO("Non-critical error in %post scriptlet: fixture-1-1.x86_64\n"), returncode=0)
         process.wait.return_value = 0
@@ -501,13 +562,13 @@ class WorkflowTests(unittest.TestCase):
              patch.object(backend.shutil, "which", side_effect=lambda name: "/usr/bin/akmods" if name == "akmods" else None), \
              patch.object(backend, "run", side_effect=UpdateError("module build failed")) as run:
             with self.assertRaisesRegex(UpdateError, "module build failed"):
-                backend.validate_boot(packages)
+                self.real_validate_boot(packages)
         run.assert_called_once_with(["akmods", "--force", "--kernels", "1-1.x86_64"])
 
     def test_removing_orphaned_kernel_modules_does_not_rebuild_retained_kernels(self):
         packages = [dict(name="kmod-wl-old-kernel", action="Remove", nevra="kmod-wl-old-kernel-1-1.x86_64")]
         with patch.object(backend, "installed_boot_kernels") as kernels, patch.object(backend, "run") as run:
-            backend.validate_boot(packages)
+            self.real_validate_boot(packages)
         kernels.assert_not_called()
         run.assert_not_called()
 

@@ -474,11 +474,19 @@ def retry_failed(root: Path = STATE_DIR) -> None:
         if TRIGGER.exists() or TRIGGER.is_symlink():
             raise UpdateError("An offline update trigger is still present. Do not retry while an update is scheduled.")
         check_installed_system()
+        # The failed job never reached finalize, which builds and checks the
+        # modules, initramfs and boot entries of its kernels; a kernel whose
+        # install scriptlet failed can lack them although the running one
+        # boots. Rebuild and check them for every kernel, as finalize would.
+        LOG.info("Rebuilding and checking boot files for every installed kernel.")
+        skipped = validate_boot([], rebuild_all=True, preserved_kernels=state.get("preserved_kernels", []))
+        if skipped:
+            publish_dkms_notice(state["job"], skipped)
         # Retain the original state and all diagnostic files for support.
         atomic_json(job_directory(state, root) / "failed-state.json", state)
         write_state(root, {"previous_failed_job": state["job"], "repair_acknowledged": True,
                            "started": False}, "idle")
-        LOG.info("RPM database and dependency checks passed. Preparing a fresh update is now allowed; the previous failure report is retained.")
+        LOG.info("RPM database, dependency and boot file checks passed. Preparing a fresh update is now allowed; the previous failure report is retained.")
 
 
 def retry_recovery(root: Path = STATE_DIR) -> None:
@@ -1182,6 +1190,15 @@ def stop_recovery_loop(root: Path, state: dict) -> bool:
     return True
 
 
+NO_ROLLBACK_FAILURE = (
+    "The update did not finish, and this system has no automatic rollback. The update will not "
+    "run again: restart to start the system normally. Enter the root password and run systemctl "
+    "reboot, or press Ctrl+Alt+Delete 7 times within 2 seconds. If the newest kernel does not "
+    "start, choose an older one in the GRUB menu (press Esc while the computer starts if the menu "
+    "is hidden). At the desktop, run nobara-sync recovery-report, then sudo nobara-sync "
+    "retry-update after any repairs. Use recovery media only if no boot entry starts.")
+
+
 def recover(root: Path = STATE_DIR) -> bool:
     """Return True only when a guarded recovery restart is needed."""
     with update_lock(root):
@@ -1207,7 +1224,10 @@ def recover(root: Path = STATE_DIR) -> bool:
             return True
         else:
             write_state(root, state, "interrupted", error=state.get("error", "Offline installation failed."))
-            raise UpdateError("Automatic rollback is unavailable. Boot recovery media and inspect /var/lib/nobara-updater/state.json.")
+            # execute() removed the trigger before installing, and confirm_boot
+            # lets a failed update without rollback start normally. A restart
+            # is all most of these failures need; recovery media is the last resort.
+            raise UpdateError(NO_ROLLBACK_FAILURE)
 
 
 def maintain_btrfs_root(root: Path, state: dict) -> bool:

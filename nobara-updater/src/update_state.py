@@ -253,4 +253,11 @@ def status_message(state: dict) -> str:
         "recovering": "Restoring the previous system boot selection.",
         "recovered": "The previous system was restored. The update did not complete.",
     }
-    return messages.get(status, "Unknown update state; see the update log.")
+    message = messages.get(status, "Unknown update state; see the update log.")
+    recovery = state.get("recovery", {})
+    if (status in {"ready", "scheduled"} and state.get("execution", {}).get("mode") != "live"
+            and not state.get("installer") and recovery.get("available") is False):
+        # prepare() only logs this. Say it before the restart that installs.
+        message += (" This system has no automatic rollback (" + recovery.get("reason", "unsupported layout").rstrip(".")
+                    + "): if the update fails, the previous system cannot be restored automatically. See /usr/share/nobara-updater/RECOVERY.md.")
+    return message
