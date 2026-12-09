@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d8fd8"/>
+      <stop offset="1" stop-color="#2a5f9e"/>
+    </linearGradient>
+  </defs>
+  <!-- monitor -->
+  <rect x="10" y="18" width="108" height="76" rx="8" fill="#2e3436"/>
+  <rect x="16" y="24" width="96" height="64" rx="4" fill="url(#screen)"/>
+  <rect x="52" y="94" width="24" height="12" fill="#555753"/>
+  <rect x="38" y="104" width="52" height="8" rx="4" fill="#2e3436"/>
+  <!-- three desktops as tiles -->
+  <rect x="24" y="34" width="24" height="44" rx="3" fill="#f6f5f4" opacity="0.95"/>
+  <rect x="52" y="34" width="24" height="44" rx="3" fill="#f6f5f4" opacity="0.75"/>
+  <rect x="80" y="34" width="24" height="44" rx="3" fill="#f6f5f4" opacity="0.55"/>
+  <!-- swap arrows -->
+  <path d="M30 56 h12 l-4 -4 M42 56 l-4 4" stroke="#2a5f9e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M98 56 h-12 l4 -4 M86 56 l4 4" stroke="#2a5f9e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="64" cy="56" r="5" fill="#2a5f9e"/>
+</svg>

@@ -1,0 +1,61 @@
+# Removed when GNOME is replaced by another desktop. Names or shell-style
+# patterns (* and ?), matched against installed packages only. Packages the
+# new desktop installs, and protected packages (../protected.list), are never
+# removed. DNF also removes dependencies that only these packages needed.
+#
+# Only the desktop and its own applications: no shared libraries (gtk,
+# libadwaita, gvfs, tinysparql) or themes.
+gnome-shell
+gnome-shell-extension-*
+gnome-session
+gnome-session-*
+gnome-classic-session
+gnome-control-center
+gnome-control-center-*
+gnome-settings-daemon
+gnome-initial-setup
+gnome-browser-connector
+gnome-remote-desktop
+gnome-user-share
+gnome-tweaks
+gnome-startup-applications
+gnome-backgrounds
+gnome-user-docs
+mutter
+xdg-desktop-portal-gnome
+localsearch
+rygel
+# The login screen
+gdm
+# The GNOME edition's applications
+baobab
+decibels
+evince
+file-roller
+gedit
+gnome-bluetooth
+gnome-calculator
+gnome-calendar
+gnome-characters
+gnome-clocks
+gnome-color-manager
+gnome-connections
+gnome-contacts
+gnome-disk-utility
+gnome-epub-thumbnailer
+gnome-font-viewer
+gnome-logs
+gnome-maps
+gnome-system-monitor
+gnome-weather
+loupe
+nautilus
+nautilus-admin
+papers
+papers-nautilus
+showtime
+simple-scan
+snapshot
+sushi
+totem-video-thumbnailer
+yelp

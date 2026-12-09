@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Nobara Desktop Manager
+GenericName=Desktop Switcher
+Comment=Switch between the Tessel, KDE Plasma and GNOME desktops
+Exec=nobara-desktop-manager
+Icon=org.nobaraproject.DesktopManager
+Terminal=false
+Type=Application
+Categories=System;Settings;
+Keywords=desktop;tessel;kde;plasma;gnome;login;display manager;switch;
+StartupNotify=true

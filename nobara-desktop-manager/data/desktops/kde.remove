@@ -1,0 +1,61 @@
+# Removed when KDE Plasma is replaced by another desktop. Names or shell-style
+# patterns (* and ?), matched against installed packages only. Packages the
+# new desktop installs, and protected packages (../protected.list), are never
+# removed. DNF also removes dependencies that only these packages needed.
+#
+# Only the desktop and its own applications: no shared libraries (kf6-*,
+# qt6-*, phonon) or icon themes, so KDE applications installed separately
+# (Kdenlive, Krita, ...) keep working.
+plasma-*
+kwin
+kwin-*
+kscreen
+kscreenlocker
+kmenuedit
+kinfocenter
+khelpcenter
+kde-gtk-config
+kde-inotify-survey
+kde-settings-pulseaudio
+kdeplasma-addons
+kdebugsettings
+kde-partitionmanager
+kdenetwork-filesharing
+kdegraphics-thumbnailers
+kde-connect
+kde-nobara
+kde-nobara-*
+xdg-desktop-portal-kde
+polkit-kde
+pam-kwallet
+kwalletmanager5
+signon-kwallet-extension
+kaccounts-integration-qt6
+kaccounts-providers
+flatpak-kcm
+colord-kde
+bluedevil
+ksshaskpass
+pinentry-qt
+krdp
+kio-admin
+kjournald
+audiocd-kio
+kwebkitpart
+kf6-baloo-file
+ffmpegthumbs
+# The login screens
+sddm
+sddm-*
+# The KDE edition's applications
+ark
+dolphin
+filelight
+kate
+kcalc
+kcharselect
+kdialog
+kfind
+konsole
+okular
+spectacle

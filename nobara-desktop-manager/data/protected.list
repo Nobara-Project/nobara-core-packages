@@ -1,0 +1,199 @@
+# Never removed by a desktop switch, and kept when DNF would otherwise remove
+# them as no longer needed. Names or shell-style patterns (* and ?), matched
+# against installed packages. The switch also protects:
+#   - every package in /etc/dnf/protected.d (DNF's own list)
+#   - every package that owns a graphics, video or GPU compute driver file
+#     (see GRAPHICS_DIRS in src/system.rs)
+# so the system boots to a text login even with no login screen installed,
+# and every driver any desktop or login screen needs stays.
+
+# Boot: kernels, firmware, boot loader, initramfs
+kernel
+kernel-*
+linux-firmware
+linux-firmware-*
+*-firmware
+*-firmware-*
+microcode_ctl
+grub2-*
+shim-*
+efibootmgr
+mokutil
+dracut
+dracut-*
+plymouth
+plymouth-*
+# Base system, logins on a text console, package management
+filesystem
+setup
+basesystem
+glibc
+glibc-*
+bash
+coreutils
+coreutils-*
+util-linux
+util-linux-*
+shadow-utils
+passwd
+sudo
+pam
+pam-libs
+polkit
+polkit-libs
+authselect
+authselect-libs
+systemd
+systemd-*
+dbus
+dbus-*
+kbd
+kbd-*
+kmod
+kmod-libs
+selinux-policy
+selinux-policy-*
+policycoreutils
+policycoreutils-*
+rpm
+rpm-*
+dnf5
+dnf5-*
+libdnf5
+libdnf5-*
+dnf
+dnf-*
+python3-dnf
+python3-dnf-*
+# Nobara's own packages and repositories
+nobara-*
+fedora-*
+# Storage
+cryptsetup
+cryptsetup-*
+lvm2
+lvm2-*
+device-mapper
+device-mapper-*
+mdadm
+btrfs-progs
+e2fsprogs
+e2fsprogs-*
+xfsprogs
+dosfstools
+exfatprogs
+ntfs-3g
+ntfs-3g-*
+# Network, sound, Bluetooth, input
+NetworkManager
+NetworkManager-*
+wpa_supplicant
+iwd
+ModemManager
+ModemManager-*
+firewalld
+firewalld-*
+openssh
+openssh-*
+chrony
+bluez
+bluez-*
+pipewire
+pipewire-*
+wireplumber
+wireplumber-*
+alsa-*
+libinput
+libinput-*
+xkeyboard-config
+inputplumber
+falcond
+falcond-*
+# System services and media support other desktops and apps use, which DNF
+# would otherwise drop as no longer needed when only the old desktop pulled
+# them in
+ffmpeg
+ffmpeg-*
+libav*
+libsw*
+libpostproc*
+gstreamer1
+gstreamer1-*
+fprintd
+fprintd-*
+libfprint
+libfprint-*
+gvfs
+gvfs-*
+avahi
+avahi-*
+nss-mdns
+wsdd
+wireguard-tools
+cups
+cups-*
+sane-*
+flatpak
+flatpak-libs
+flatpak-selinux
+flatpak-session-helper
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-user-dirs
+PackageKit
+PackageKit-*
+fwupd
+fwupd-*
+udisks2
+udisks2-*
+upower
+power-profiles-daemon
+tuned
+tuned-*
+# Graphics: Mesa, Vulkan, VA-API/VDPAU, NVIDIA and AMD/Intel drivers and
+# their kernel modules, X and Xwayland
+mesa-*
+libdrm
+libdrm-*
+libglvnd
+libglvnd-*
+libva
+libva-*
+libvdpau
+libvdpau-*
+*vdpau*
+vulkan-*
+*vulkan*
+*nvidia*
+akmods
+akmod-*
+kmod-*
+dkms
+dkms-*
+egl-*
+libEGL*
+libgbm*
+xorg-x11-drv-*
+xorg-x11-server-*
+xwayland-*
+intel-media-driver*
+intel-gmmlib*
+intel-compute-runtime*
+intel-opencl*
+intel-vpl*
+libvpl*
+oneVPL*
+rocm-*
+hip-*
+hsa-*
+*amdgpu*
+ocl-icd
+ocl-icd-*
+*opencl*
+libwayland-*
+wayland-*
+# Gaming sessions (Nobara's handheld and HTPC editions)
+gamescope
+gamescope-*
+steam
+jupiter-*

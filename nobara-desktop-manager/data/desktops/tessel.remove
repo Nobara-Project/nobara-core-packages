@@ -1,0 +1,11 @@
+# Removed when Tessel is replaced by another desktop. Names or shell-style
+# patterns (* and ?), matched against installed packages only. Packages the
+# new desktop installs, and protected packages (../protected.list), are never
+# removed. DNF also removes dependencies that only these packages needed.
+tessel-*
+xdg-desktop-portal-tessel
+# The login screen (tessel-login runs greetd)
+greetd
+greetd-selinux
+# Tessel's terminal; GNOME installs it again, KDE uses Konsole
+ptyxis

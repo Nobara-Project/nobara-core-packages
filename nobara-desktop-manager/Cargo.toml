@@ -1,0 +1,31 @@
+[package]
+name = "nobara-desktop-manager"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Switch a Nobara system between the Tessel, KDE Plasma and GNOME desktops"
+
+[lib]
+name = "ndm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nobara-desktop-manager"
+path = "src/main.rs"
+
+[[bin]]
+name = "nobara-desktop-manager-helper"
+path = "src/bin/nobara-desktop-manager-helper.rs"
+
+[dependencies]
+adw = { version = "0.7.0", package = "libadwaita", features = ["v1_5"] }
+async-channel = "2.3.1"
+gtk = { version = "0.9.2", package = "gtk4", features = ["v4_14"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true
