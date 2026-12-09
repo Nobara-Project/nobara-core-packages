@@ -116,11 +116,24 @@ def policy() -> dict:
     return settings
 
 
-def prune_payloads(root: Path, keep_job: str = "") -> None:
-    """Discard obsolete download data; never remove recovery boot archives."""
+KEPT_DOWNLOAD_DAYS = 14
+
+
+def prune_payloads(root: Path, keep_job: str = "", *, keep_downloads: bool = False) -> None:
+    """Discard obsolete download data; never remove recovery boot archives.
+
+    keep_downloads keeps RPMs saved from a failed preparation for the next
+    one, for KEPT_DOWNLOAD_DAYS.
+    """
     jobs = root / "jobs"
     if jobs.is_symlink():
         raise UpdateError("Refusing cleanup through a symlinked jobs directory.")
+    from .update_plan import REUSABLE_PACKAGES
+    kept = root / REUSABLE_PACKAGES
+    if kept.is_symlink():
+        kept.unlink()
+    elif kept.is_dir() and (not keep_downloads or time.time() - kept.stat().st_mtime > KEPT_DOWNLOAD_DAYS * 86400):
+        shutil.rmtree(kept)
     for job in jobs.glob("*"):
         if (job.name == keep_job or not re.fullmatch(r"[a-f0-9]{32}", job.name)
                 or job.is_symlink() or not job.is_dir() or job.is_mount()):
@@ -243,8 +256,27 @@ def upgrade_early(root: Path = STATE_DIR, *, installer: bool = False) -> None:
         write_state(root, previous, previous["status"])
 
 
+
+def recovery_requirements(settings: dict, boot_space: dict, inbound) -> dict:
+    """The rollback layout for an offline update, or why there is none.
+
+    Raises when a swapfile blocks the snapshot, when policy requires rollback
+    and it is unavailable, or when /boot cannot hold recovery and the update.
+    """
+    recovery = probe_recovery()
+    check_snapshot_swapfiles(recovery)
+    if (settings["require_recovery"] or settings["require_offline_recovery"]) and not recovery["available"]:
+        setting = "require_recovery" if settings["require_recovery"] else "require_offline_recovery"
+        raise UpdateError(f"{recovery['reason']} This system requires automatic rollback for system updates "
+                          f"({setting} in /etc/nobara-updater/offline.json). Restore what rollback needs, "
+                          f"or set {setting} to false to update without automatic rollback. "
+                          "See /usr/share/nobara-updater/RECOVERY.md.")
+    if recovery["available"]:
+        check_recovery_space(recovery, boot_space, incoming=inbound)
+    return recovery
+
 def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[str] | None = None) -> None:
-    from .update_plan import prepare_transaction
+    from .update_plan import keep_downloads, prepare_transaction
     packages = package_selection(packages)
     with update_lock(root):
         previous = preparation_state(root, installer=installer)
@@ -259,7 +291,7 @@ def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[s
             cleanup_kernel_retention(previous)
         settings = policy()
         cleanup_boot_archives(root, previous)
-        prune_payloads(root)
+        prune_payloads(root, keep_downloads=True)
         attempt, made_room = 0, False
         while attempt < settings["prepare_attempts"]:
             attempt += 1
@@ -274,7 +306,9 @@ def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[s
             try:
                 check_installed_system(preparing=True)
                 selection = {"packages": packages} if packages else {}
-                result = prepare_transaction(job, **selection,
+                precheck = None if installer else (
+                    lambda boot_space, inbound: recovery_requirements(settings, boot_space, inbound))
+                result = prepare_transaction(job, **selection, precheck=precheck,
                                              allow_live=settings["live_updates"] and not settings["require_recovery"])
                 state["package_origins"] = result.get("package_origins", [])
                 shutil.rmtree(job / "cache", ignore_errors=True)
@@ -295,17 +329,15 @@ def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[s
                 live = result.get("execution", {}).get("mode") == "live"
                 if installer or live:
                     recovery = {"available": False, "reason": "Installer-owned target root." if installer else "Application update installed during this session."}
+                    if not installer and settings["require_recovery"]:
+                        raise UpdateError(recovery["reason"])
                 else:
-                    recovery = probe_recovery()
-                    check_snapshot_swapfiles(recovery)
-                if not installer and (settings["require_recovery"] or (not live and settings["require_offline_recovery"])) and not recovery["available"]:
-                    raise UpdateError(recovery["reason"])
+                    recovery = recovery_requirements(settings, result.get("boot_space", {}),
+                                                     [(p["name"], p["nevra"]) for p in result.get("packages", [])
+                                                      if p["action"] in INBOUND])
                 if not installer and not live and not recovery["available"]:
                     LOG.warning("Automatic rollback is unavailable: %s", recovery["reason"])
                 elif not installer and not live:
-                    check_recovery_space(recovery, result.get("boot_space", {}),
-                                         incoming=[(p["name"], p["nevra"]) for p in result["packages"]
-                                                   if p["action"] in INBOUND])
                     LOG.info("Automatic rollback is available for this system layout.")
                     if recovery.get("shared_mounts"):
                         LOG.info("Recovery will preserve current container data at: %s",
@@ -333,6 +365,10 @@ def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[s
                 error = annotate_failure(error, state.get("package_origins", []))
                 write_state(root, state, "failed", error=str(error),
                             package_conflicts=getattr(error, "package_conflicts", []))
+                try:
+                    keep_downloads(job)
+                except Exception:
+                    LOG.warning("Could not keep this attempt's downloads for the next one.", exc_info=True)
                 if isinstance(error, BootSpaceError) and not installer and not made_room:
                     # Once per preparation: retire the kernels this update
                     # replaces, as few as the shortfall needs, then plan again.
@@ -1253,7 +1289,7 @@ def cleanup_confirmed_update(root: Path, state: dict) -> None:
         return
     if state.get("recovery_cleanup_complete"):
         cleanup_boot_archives(root, state)
-        cleanup_kernel_retention(state)
+        retain_kernels_once(root, state)
         refresh_rescue(root, state)
         return
     try:
@@ -1276,7 +1312,7 @@ def cleanup_confirmed_update(root: Path, state: dict) -> None:
         prune_payloads(root)
         write_state(root, state, state["status"], recovery_cleanup_complete=True)
         cleanup_boot_archives(root, state)
-        cleanup_kernel_retention(state)
+        retain_kernels_once(root, state)
         refresh_rescue(root, state)
     except Exception:
         LOG.exception("System boot confirmed, but recovery cleanup could not finish; it will retry on the next boot.")
@@ -1328,19 +1364,32 @@ def kernel_cleanup_allowed(state: dict) -> bool:
                 or environment.get("saved_entry", "").startswith("nobara-recovery-"))
 
 
-def cleanup_kernel_retention(state: dict) -> None:
+def cleanup_kernel_retention(state: dict) -> bool:
     """Keep installation/recovery protected; cleanup never invalidates a boot.
 
     Besides confirmed boots, this runs before every preparation, so systems
     that never completed an update with this policy (idle, or a preparation
     that failed before changing packages, e.g. for lack of /boot space)
-    are brought to the retention policy before anything is planned.
+    are brought to the retention policy before anything is planned. Returns
+    whether the policy was applied.
     """
     try:
         if kernel_cleanup_allowed(state):
             prune_kernel_packages(obsolete_kernels=state.get("preserved_kernels", []))
+            return True
     except Exception as error:
         LOG.warning("Old-kernel cleanup deferred; it will retry on a later boot or updater run: %s", error)
+    return False
+
+
+def retain_kernels_once(root: Path, state: dict) -> None:
+    """Apply kernel retention once per confirmed job, not on every boot.
+
+    A kernel installed by hand after that stays until the next update's
+    preparation (nobara-core-packages#166).
+    """
+    if not state.get("kernel_retention_done") and cleanup_kernel_retention(state):
+        write_state(root, state, state["status"], kernel_retention_done=True)
 
 
 def make_boot_room(previous: dict, error: BootSpaceError) -> bool:
@@ -1417,7 +1466,7 @@ def confirm_boot(root: Path = STATE_DIR) -> None:
                     cleanup_confirmed_update(root, state)
                 else:
                     cleanup_boot_archives(root, state)
-                    cleanup_kernel_retention(state)
+                    retain_kernels_once(root, state)
             return
         if stop_recovery_loop(root, state):
             return

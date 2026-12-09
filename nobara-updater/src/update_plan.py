@@ -789,7 +789,61 @@ def prepare_early_transaction(job: Path, names: tuple[str, ...]) -> dict:
         base.unlock_system_repo()
 
 
-def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[str] | None = None) -> dict:
+REUSABLE_PACKAGES = "reusable-packages"
+
+
+def reusable_packages(job: Path) -> Path:
+    """Downloads kept from failed preparations, beside the jobs directory."""
+    return job.parent.parent / REUSABLE_PACKAGES
+
+
+def keep_downloads(job: Path) -> None:
+    """Keep a failed preparation's RPMs for the next one (nobara-core-packages#168).
+
+    They are not trusted: libdnf verifies every file in the download
+    directory against repository checksums and fetches it again if it does
+    not match, and signatures are checked after the download as usual.
+    """
+    source = job / "packages"
+    if not source.is_dir() or source.is_symlink():
+        return
+    destination = reusable_packages(job)
+    if destination.is_symlink():
+        raise UpdateError("Refusing to keep downloads in a symlinked directory.")
+    destination.mkdir(mode=0o700, exist_ok=True)
+    for path in source.glob("*.rpm"):
+        if path.is_file() and not path.is_symlink():
+            os.replace(path, destination / path.name)
+    os.utime(destination)
+
+
+def reuse_downloads(job: Path, incoming) -> int:
+    """Move kept RPMs into this job; return the bytes they likely save."""
+    source = reusable_packages(job)
+    destination = job / "packages"
+    destination.mkdir(exist_ok=True)
+    if not source.is_dir() or source.is_symlink():
+        return 0
+    sizes = {Path(p.get_location()).name: p.get_download_size() for p in incoming}
+    present = 0
+    for path in source.glob("*.rpm"):
+        if path.name in sizes and path.is_file() and not path.is_symlink():
+            os.replace(path, destination / path.name)
+            present += sizes[path.name] if (destination / path.name).stat().st_size == sizes[path.name] else 0
+    shutil.rmtree(source)
+    if present:
+        LOG.info("Reusing %.1f MiB downloaded by an earlier attempt; libdnf verifies them before use.", present / 1024**2)
+    return present
+
+
+def offline_certain(records, *, allow_live: bool, current: str, release: str, hooks) -> bool:
+    """Whether the transaction needs a restart, judged before its payload exists."""
+    return not allow_live or release != current or bool(hooks) or changes_kernel(records)
+
+
+def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[str] | None = None,
+                        precheck=None) -> dict:
+    """precheck(boot_space, inbound) runs before downloading when the update is certainly offline."""
     current = os_release()
     base = configure_base(job, current)
     release = target_release(base, current)
@@ -924,13 +978,23 @@ def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[st
             health.validate(transaction, [])
             return {"empty": True, "source_release": current, "target_release": release,
                     "package_origins": origins}
+        if offline_certain(records, allow_live=allow_live, current=current, release=release, hooks=migrations.hooks):
+            # Fail on what does not depend on the payload before downloading
+            # it: /boot space, swapfiles, rollback policy (#168). The exact
+            # checks still run after the download.
+            early_boot_space = boot_space_requirements(records, migrations.hooks)
+            inbound = [(p["name"], p["nevra"]) for p in records if p["action"] in INBOUND]
+            for path, required in early_boot_space.items():
+                require_space(Path(path), required, incoming=inbound if path == "/boot" else None)
+            if precheck:
+                precheck(early_boot_space, inbound)
         download_size = sum(p.get_download_size() for p in incoming)
+        download_size -= reuse_downloads(job, incoming)
         install_size = sum(p.get_install_size() for p in incoming)
         # Reserve enough for unpacking and retained boot images; do not rely
         # solely on the final net size reported by the solver.
         require_space(job, download_size + 512 * 1024**2)
         require_space(Path("/"), install_size + 512 * 1024**2 + (download_size if job.stat().st_dev == Path("/").stat().st_dev else 0))
-        (job / "packages").mkdir(exist_ok=True)
         progress = PackageProgress(job.name, records)
         progress.plan()
         callback = DownloadProgress(progress)
@@ -938,6 +1002,11 @@ def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[st
         base.set_download_callbacks(callback_ptr)
         LOG.info("Downloading the complete transaction before changing installed packages…")
         transaction.download()
+        # Kept RPMs this transaction no longer needs are not part of the payload
+        wanted = {Path(p.get_location()).name for p in incoming}
+        for path in (job / "packages").iterdir():
+            if path.name not in wanted and path.is_file() and not path.is_symlink():
+                path.unlink()
         if not transaction.check_gpg_signatures():
             raise UpdateError("Package signature verification failed:\n" + "\n".join(transaction.get_gpg_signature_problems()))
         health.validate(transaction, [job / "packages" / Path(p.get_location()).name for p in incoming])

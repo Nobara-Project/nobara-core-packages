@@ -13,7 +13,9 @@ if "nobara_updater" not in sys.modules:
     sys.modules["nobara_updater"] = package
 from nobara_updater import update_backend as backend, update_state as state
 from nobara_updater.update_retention import (InboundKernel, boot_room_candidates, excess_kernels,
-                                             inbound_kernels, kernels_to_retire)
+                                             inbound_kernels, kernels_to_retire, standard_kernel_limit)
+import libdnf5.conf as conf_api
+from unittest.mock import Mock
 from nobara_updater.update_state import BootSpaceError
 
 
@@ -71,6 +73,70 @@ def inbound(*builds):
     return inbound_kernels([("kernel-eac-core" if eac else "kernel-core",
                              ("kernel-eac-core-0:" if eac else "kernel-core-0:") + kernel(b, eac))
                             for b, eac in builds])
+
+
+class ConfiguredLimitTests(unittest.TestCase):
+    """nobara-core-packages#166: an installonly_limit the administrator set is honored."""
+
+    @staticmethod
+    def config(value, priority):
+        option = Mock(get_value=Mock(return_value=value), get_priority=Mock(return_value=priority))
+        return Mock(get_installonly_limit_option=Mock(return_value=option))
+
+    def test_dnf_builtin_default_keeps_nobaras_two_standard_kernels(self):
+        self.assertEqual(standard_kernel_limit(self.config(3, conf_api.Option.Priority_DEFAULT)), 2)
+
+    def test_configured_limit_replaces_the_standard_kernel_count(self):
+        for priority in (conf_api.Option.Priority_MAINCONFIG, conf_api.Option.Priority_AUTOMATICCONFIG):
+            self.assertEqual(standard_kernel_limit(self.config(5, priority)), 5)
+
+    def test_configured_limit_keeps_that_many_standard_kernels_and_one_eac(self):
+        builds = [(b, False) for b in range(201, 207)] + [(205, True), (206, True)]
+        cores = {kernel(b, e): Core(kernel(b, e)) for b, e in builds}
+        self.assertEqual(excess_kernels(cores, running=kernel(206), limit=5), {kernel(201), kernel(205, True)})
+
+    def test_boot_room_candidates_respect_the_configured_limit(self):
+        cores = {kernel(b): Core(kernel(b)) for b in (201, 202, 203)}
+        incoming = {kernel(204): Core(kernel(204))}
+        self.assertEqual(boot_room_candidates(cores, incoming, running=kernel(203), limit=5), [])
+        self.assertEqual(boot_room_candidates(cores, incoming, running=kernel(203), limit=2), [kernel(201), kernel(202)])
+
+
+class ConfirmedBootRetentionTests(unittest.TestCase):
+    """nobara-core-packages#166: a kernel installed after the update survives reboots."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.addCleanup(patch.stopall)
+        for name in ("maintain_btrfs_root", "cleanup_boot_archives", "refresh_rescue"):
+            patch.object(backend, name, return_value=True).start()
+        self.allowed = patch.object(backend, "kernel_cleanup_allowed", return_value=True).start()
+        self.prune = patch.object(backend, "prune_kernel_packages").start()
+        self.state = dict(job="a" * 32, started=True, recovery_cleanup_complete=True)
+        state.write_state(self.root, self.state, "complete")
+
+    def boot(self):
+        backend.cleanup_confirmed_update(self.root, state.read_state(self.root))
+
+    def test_retention_runs_on_the_first_confirmed_boot_only(self):
+        for _ in range(3):
+            self.boot()
+        self.prune.assert_called_once()
+        self.assertTrue(state.read_state(self.root)["kernel_retention_done"])
+
+    def test_deferred_or_failed_retention_is_retried_on_a_later_boot(self):
+        self.allowed.return_value = False
+        self.boot()
+        self.allowed.return_value = True
+        self.prune.side_effect = backend.UpdateError("Another package manager is running")
+        self.boot()
+        self.assertNotIn("kernel_retention_done", state.read_state(self.root))
+        self.prune.side_effect = None
+        self.boot()
+        self.assertEqual(self.prune.call_count, 2)
+        self.assertTrue(state.read_state(self.root)["kernel_retention_done"])
 
 
 class BootRoomTests(unittest.TestCase):

@@ -267,6 +267,15 @@ their signatures, tests the planned installation, and checks required space
 and other prerequisites. Conflicts or missing packages stop preparation
 before installed packages change.
 
+When an update certainly installs on restart (a new kernel, a release
+upgrade, system fixups, or `live_updates: false`), the checks that do not need
+the packages themselves run before the download: /boot space, swapfiles that
+would block the rollback snapshot, and whether a required rollback is
+possible. They run again, exactly, after the download. If preparation fails
+after downloading, the RPMs are kept for the next attempt, for up to 14 days.
+That attempt checks each one against the repository's checksum, downloads
+again only what is missing or does not match, and checks signatures as usual.
+
 If the updater says **“System update will install on the next restart,”**
 preparation has finished and installation is scheduled. The system packages
 have not yet been installed. You can save your work and restart when ready.
@@ -466,7 +475,9 @@ repaired system.
 ### Cleanup and retention
 
 Downloaded packages and caches are removed after completion or before a later
-update. The `boot.tar` and `efi.tar` files in `/var/lib/nobara-updater/jobs/` are
+update. RPMs kept from a failed preparation are removed when the next
+preparation uses them, after 14 days, or by `sudo nobara-sync clean-update-cache`.
+The `boot.tar` and `efi.tar` files in `/var/lib/nobara-updater/jobs/` are
 temporary boot backups; they should not accumulate after their recovery data
 has been retired. Older Btrfs cleanup left these files behind. The updater now
 also checks for those obsolete archives after confirmation and on later runs.
@@ -507,7 +518,9 @@ build. /boot then holds three kernels plus the rescue image. Removing a kernel
 also removes its matching development and module packages, including
 generated kmod packages. The running kernel and its matching packages are always
 retained, so booting an older kernel can temporarily put the total above this.
-Setting DNF's `installonly_limit=0` keeps every kernel.
+Setting DNF's `installonly_limit` in `/etc/dnf/dnf.conf` replaces the two
+standard kernels with that number, still with one EAC kernel; `0` keeps every
+kernel. Without a setting, DNF's built-in default of 3 is not used.
 
 Cleanup runs before every update is prepared, against the booted kernel, so
 systems with more kernels than this are trimmed before anything is planned.
@@ -517,7 +530,9 @@ the update's restart, once the new kernel has booted and the boot is confirmed
 (including its DKMS, akmods and kmod modules), cleanup runs again against the
 new kernel. The previously booted kernel becomes the second standard kernel, the
 oldest standard kernel is removed, and the new EAC kernel replaces the previous
-one. Cleanup waits until recovery data has been retired.
+one. Cleanup waits until recovery data has been retired. It runs once per
+update, not on every boot: a kernel installed by hand stays until the next
+update is prepared.
 
 An update that installs new kernels needs room on /boot for them and for the
 recovery copy of the booted kernel, beside every kernel that is kept. A 1 GiB

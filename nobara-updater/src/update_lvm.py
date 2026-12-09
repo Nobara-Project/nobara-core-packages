@@ -19,12 +19,18 @@ from .update_state import UpdateError
 
 RESERVE_TAG = "nobara.rollback.reserve"
 SNAPSHOT_TAG = "nobara.rollback.snapshot"
-LV_FIELDS = "vg_name,vg_uuid,lv_name,lv_uuid,lv_path,lv_size,lv_attr,segtype,origin,origin_uuid,lv_tags,data_percent"
+# LV-level fields only: one segment field (such as segtype) turns the whole
+# report into a segment report, one row per segment (lvmreport(7)), and LVs
+# extended after creation have several (nobara-core-packages#170).
+LV_FIELDS = "vg_name,vg_uuid,lv_name,lv_uuid,lv_path,lv_size,lv_attr,origin,origin_uuid,lv_tags,data_percent"
 BOOT = Path("/boot")
 
 
 def output(args):
-    return subprocess.run(args, check=True, text=True, capture_output=True).stdout.strip()
+    # LVM formats numbers for the locale: a decimal comma ("8,88") is not a
+    # Decimal, so healthy snapshots were rejected (nobara-core-packages#169).
+    environment = dict(os.environ, LC_ALL="C")
+    return subprocess.run(args, check=True, text=True, capture_output=True, env=environment).stdout.strip()
 
 
 def name(value):
@@ -33,9 +39,24 @@ def name(value):
     return value
 
 
-def inventory():
-    rows = json.loads(output(["lvm", "lvs", "--reportformat", "json", "--units", "b", "--nosuffix", "-o", LV_FIELDS]))["report"][0]["lv"]
+def report(fields, *options):
+    result = json.loads(output(["lvm", "lvs", *options, "--reportformat", "json", "--units", "b", "--nosuffix", "-o", fields]))
+    rows = [row for kind in ("lv", "seg") for row in result["report"][0].get(kind, [])]
     return [{k: str(v).strip() for k, v in row.items()} for row in rows]
+
+
+def inventory():
+    """One row per LV. segtype is the type all of its segments share, else "mixed"."""
+    rows = report(LV_FIELDS)
+    if len({row["lv_uuid"] for row in rows}) != len(rows):
+        raise UpdateError("LVM reported a logical volume more than once.")
+    segments = {}
+    for segment in report("lv_uuid,segtype", "--segments"):
+        segments.setdefault(segment["lv_uuid"], set()).add(segment["segtype"])
+    for row in rows:
+        types = segments.get(row["lv_uuid"], set())
+        row["segtype"] = types.pop() if len(types) == 1 else "mixed"
+    return rows
 
 
 def tags(row):
@@ -101,7 +122,7 @@ def probe(root):
     rows = inventory()
     matches = [r for r in rows if r["lv_path"] and os.path.realpath(r["lv_path"]) == os.path.realpath(root["source"])]
     if len(matches) != 1:
-        raise UpdateError("The root filesystem is not on a supported LVM logical volume.")
+        raise UpdateError(f"The root filesystem is not on a supported LVM logical volume ({len(matches)} matching volumes).")
     origin = matches[0]
     if origin["segtype"] != "linear" or origin["origin"] or origin["lv_attr"][0] not in {"-", "o"}:
         raise UpdateError("Recovery currently requires a linear, fully provisioned root LV.")

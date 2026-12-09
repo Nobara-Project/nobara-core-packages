@@ -44,6 +44,17 @@ why. If such an update fails, see
 Converting an existing layout is not supported; reinstall with the Nobara
 installer to get rollback.
 
+On LVM, the installer sets aside a read-only `nobara_reserve` volume, about
+the size of the root volume, which becomes the snapshot during an update. It
+also sets `require_offline_recovery: true` in `/etc/nobara-updater/offline.json`,
+so system updates stop instead of installing without rollback. If the reserve
+is removed or its space given to other volumes, and the volume group has no
+free space of that size, system updates stop with an error that says how much
+space is needed. Either free that space in the volume group (`vgs` shows
+`VFree`; the updater recreates the reserve from free space after the next
+successful update), or set `"require_offline_recovery": false` in that file to
+keep updating without rollback.
+
 ## If automatic rollback restored your previous system
 
 For updates that require restarting, when automatic rollback is available:

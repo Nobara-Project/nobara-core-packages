@@ -3,10 +3,11 @@
 Nobara keeps the two newest standard kernels and one Easy Anti-Cheat kernel:
 the EAC build of the booted kernel's version, or the newest EAC kernel when
 there is none. /boot then holds three kernels plus the rescue image. The
-running kernel is always kept as well.
+running kernel is always kept as well. An installonly_limit the administrator
+sets in DNF's configuration replaces the two standard kernels; 0 keeps all.
 
 The policy runs before every preparation, against the booted kernel, and
-again after an update's boot has been confirmed, against the new kernel. It
+once after an update's boot has been confirmed, against the new kernel. It
 never runs inside an update transaction: until the new kernel has booted
 (including its DKMS/akmods/kmod modules), the old ones remain the fallback.
 
@@ -26,6 +27,7 @@ from pathlib import Path
 import re
 
 import libdnf5.base as base_api
+import libdnf5.conf as conf_api
 import libdnf5.repo as repo_api
 import libdnf5.rpm as rpm_api
 import libdnf5.transaction as trans
@@ -37,6 +39,17 @@ LOG = logging.getLogger(__name__)
 
 KERNEL_LIMIT = 2
 EAC_KERNEL_LIMIT = 1
+
+
+def standard_kernel_limit(config) -> int:
+    """Standard kernels kept: installonly_limit if the administrator set it, else KERNEL_LIMIT.
+
+    Nobara ships no installonly_limit, so DNF's built-in default (3) never
+    replaces Nobara's policy; a value from any configuration file does
+    (nobara-core-packages#166).
+    """
+    option = config.get_installonly_limit_option()
+    return option.get_value() if option.get_priority() > conf_api.Option.Priority_DEFAULT else KERNEL_LIMIT
 
 
 def kernel_evr(package):
@@ -92,8 +105,8 @@ def same_build(first: str, second: str) -> bool:
     return first.replace(".eac.", ".") == second.replace(".eac.", ".")
 
 
-def excess_kernels(cores, *, running: str, keep=()) -> set[str]:
-    """Kernel versions beyond the two newest standard kernels and one EAC kernel.
+def excess_kernels(cores, *, running: str, keep=(), limit: int = KERNEL_LIMIT) -> set[str]:
+    """Kernel versions beyond the limit newest standard kernels and one EAC kernel.
 
     cores maps each kernel version to its core RPM. Each kernel package name
     and architecture is counted separately, so LTS or other variants never
@@ -113,7 +126,7 @@ def excess_kernels(cores, *, running: str, keep=()) -> set[str]:
             # replaces the old one after the new kernel has booted.
             kept = [k for k in kernels if same_build(k, running)][:EAC_KERNEL_LIMIT] or kernels[:EAC_KERNEL_LIMIT]
         else:
-            kept = kernels[:KERNEL_LIMIT]
+            kept = kernels[:limit]
         excess.update(set(kernels) - set(kept))
     return excess - {running, *keep}
 
@@ -169,7 +182,7 @@ def plan_cleanup(base, *, obsolete_kernels=()):
     # the policy's slots from a kernel that is kept.
     cores = {core_uname(kernel_packages[i][0]): kernel_packages[i][0] for i in core_packages}
     policy = excess_kernels({k: v for k, v in cores.items() if k not in set(obsolete_kernels)},
-                            running=os.uname().release) if limit else set()
+                            running=os.uname().release, limit=standard_kernel_limit(base.get_config())) if limit else set()
     root = Path(base.get_config().get_installroot_option().get_value())
     # Missing repo metadata alone is never grounds for removal. Explicit
     # obsolete versions come from the successfully validated update plan.
@@ -285,8 +298,7 @@ def prune_kernel_packages(*, obsolete_kernels=()) -> None:
             details = [base_api.Transaction.transaction_result_to_string(result),
                        *transaction.get_transaction_problems(), *callbacks.errors]
             raise UpdateError("Old-kernel cleanup did not finish: " + "; ".join(details))
-        LOG.info("Kernel retention cleanup finished (installonly_limit=%s).",
-                 config.get_installonly_limit_option().get_value())
+        LOG.info("Kernel retention cleanup finished (keeping %s standard kernels).", standard_kernel_limit(config))
     finally:
         base.unlock_system_repo()
 
@@ -318,7 +330,7 @@ def inbound_kernels(packages) -> dict[str, InboundKernel]:
     return kernels
 
 
-def boot_room_candidates(cores, incoming, *, running: str) -> list[str]:
+def boot_room_candidates(cores, incoming, *, running: str, limit: int = KERNEL_LIMIT) -> list[str]:
     """Installed kernels the update replaces, in the order to retire them early.
 
     These are the versions the policy removes once the update's kernel has
@@ -328,7 +340,7 @@ def boot_room_candidates(cores, incoming, *, running: str) -> list[str]:
     """
     kind = [kernel for kernel in incoming if eac_kernel(kernel) == eac_kernel(running)]
     future = max(kind, key=cmp_to_key(lambda a, b: compare_kernels(incoming[a], incoming[b])), default=running)
-    excess = excess_kernels({**cores, **incoming}, running=future, keep={running}) - set(incoming)
+    excess = excess_kernels({**cores, **incoming}, running=future, keep={running}, limit=limit) - set(incoming)
     return sorted(excess, key=cmp_to_key(lambda a, b: (eac_kernel(a) - eac_kernel(b))
                                          or compare_kernels(cores[a], cores[b])))
 
@@ -388,7 +400,8 @@ def free_boot_space(packages, shortfall: int, *, boot: Path = Path("/boot")) -> 
         return []
     base.setup()
     base.get_repo_sack().load_repos(repo_api.Repo.Type_SYSTEM)
-    candidates = boot_room_candidates(installed_cores(base), incoming, running=os.uname().release)
+    candidates = boot_room_candidates(installed_cores(base), incoming, running=os.uname().release,
+                                      limit=standard_kernel_limit(base.get_config()))
     chosen = kernels_to_retire(candidates, shortfall, boot)
     if not chosen:
         return []
