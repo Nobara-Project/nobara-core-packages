@@ -13,7 +13,11 @@ ExecCondition=/usr/libexec/nobara-update-worker own-trigger
 # Ctrl+Alt+Del would reboot in the middle of installation or boot-file
 # validation. The runtime mask ends with this boot; a burst of presses still
 # forces a reboot (CtrlAltDelBurstAction).
-ExecStartPre=-/usr/bin/systemctl mask --runtime ctrl-alt-del.target
+# PackageKit is another package manager on the same RPM database. Package
+# scriptlets or D-Bus activation started it during the offline boot, and the
+# finalize dependency check then crashed inside librpm's SQLite access
+# (nobara-core-packages#164). Keep it masked, and stopped, for this boot only.
+ExecStartPre=-/usr/bin/systemctl mask --runtime --now ctrl-alt-del.target packagekit.service
 ExecStart=/usr/libexec/nobara-update-worker execute
 ExecStartPost=/usr/bin/systemctl --no-block reboot
 ExecStopPost=-/usr/libexec/nobara-update-worker offline-stopped

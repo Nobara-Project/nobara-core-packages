@@ -531,6 +531,13 @@ update fails. If removing all of them would still not free enough, nothing is
 removed and the space error is reported. With `installonly_limit=0`, no kernel
 is removed.
 
+When a failed update is rolled back, the kernels it installed are no longer
+installed in the restored system, but their images stay on the shared /boot
+for diagnosis. Their boot entries are disabled at once. When recovery cleanup
+retires the failed system, it also removes those kernels' boot files with
+`kernel-install remove`, unless the restored system still has a boot entry,
+module tree or package for that kernel.
+
 The rescue image is generated once, when Nobara is installed, so over time it
 boots a kernel whose modules are no longer installed. Once an update's new
 kernel has booted and been confirmed, and the old kernels have been cleaned

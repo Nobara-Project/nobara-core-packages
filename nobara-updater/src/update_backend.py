@@ -13,7 +13,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
+from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
 from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
 from .update_report import arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice
 from .update_origins import annotate_failure
@@ -1266,6 +1266,13 @@ def cleanup_confirmed_update(root: Path, state: dict) -> None:
         else:
             resolve_notice()
         prune_recovery(state.get("recovery", {}), state["job"], state_root=root)
+        if state["status"] == "recovered":
+            # The failed root is retired: its kernels' images only take /boot space
+            try:
+                retire_abandoned_kernels(state["job"])
+            except Exception:
+                LOG.warning("Could not remove the failed update's kernel files from /boot; "
+                            "remove them with kernel-install remove <version>.", exc_info=True)
         prune_payloads(root)
         write_state(root, state, state["status"], recovery_cleanup_complete=True)
         cleanup_boot_archives(root, state)

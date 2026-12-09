@@ -849,7 +849,11 @@ reload systemd units. The offline unit is pulled in by
 system-update.target; the confirmation unit is pulled in by multi-user.target.
 While it runs, the offline unit masks `ctrl-alt-del.target` for the rest of that
 boot, so a Ctrl+Alt+Del press cannot reboot in the middle of installation or
-boot-file validation. A burst of presses still forces a reboot.
+boot-file validation. A burst of presses still forces a reboot. It also masks
+and stops `packagekit.service` for that boot: PackageKit is another package
+manager on the same RPM database, and when package scriptlets or D-Bus
+activation started it during the offline update, the final dependency check
+crashed inside librpm's SQLite access.
 Drop-ins prevent native DNF4/DNF5/PackageKit offline services and DNF cleanup
 services from competing for
 Nobara's trigger while allowing their own offline jobs to continue working.

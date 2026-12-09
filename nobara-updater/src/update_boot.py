@@ -682,6 +682,45 @@ def reconcile_recovered_kernels(job: str, selected: str) -> None:
     os.sync()
 
 
+def retire_abandoned_kernels(job: str) -> list[str]:
+    """Remove the boot files of kernels only the failed update's root had.
+
+    reconcile_recovered_kernels disabled their entries but kept the images on
+    the shared /boot for diagnosis and other roots. Once recovery cleanup has
+    retired the failed root, nothing can boot them, and on a 1 GiB /boot they
+    block the next update (nobara-core-packages#164). Only kernels from this
+    job's disabled entries are considered, and only while no entry, module
+    tree or installed package of this root still uses them.
+    """
+    if not re.fullmatch(r"[a-f0-9]{32}", job):
+        raise UpdateError("Invalid recovered update identifier.")
+    archive = BOOT / "nobara-updater" / job / "disabled-entries"
+    if archive.is_symlink() or not archive.is_dir():
+        return []
+    active = set()
+    for path in (BOOT / "loader/entries").glob("*.conf"):
+        active.update(re.findall(r"(?m)^version\s+(\S+)\s*$", path.read_text()))
+    running = os.uname().release
+    retired = []
+    for path in sorted(archive.glob("*.conf")):
+        if path.is_symlink():
+            continue
+        versions = re.findall(r"(?m)^version\s+(\S+)\s*$", path.read_text())
+        if len(versions) != 1 or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", versions[0]):
+            continue
+        version = versions[0]
+        if (version == running or version in active or version in retired
+                or (MODULES / version).exists() or (MODULES / version).is_symlink()):
+            continue
+        if subprocess.run(["rpm", "-q", "--whatprovides", f"kernel-uname-r = {version}"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            continue
+        output(["kernel-install", "remove", version])
+        LOG.info("Removed the boot files of kernel %s, which only the failed update's root had.", version)
+        retired.append(version)
+    return retired
+
+
 RESCUE_BUILD_DIR = Path("/var/tmp")
 
 
