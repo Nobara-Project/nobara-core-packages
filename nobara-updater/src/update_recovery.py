@@ -879,6 +879,24 @@ def trial_boot(recovery: dict, entry: str | None = None) -> None:
     os.sync()
 
 
+def consume_trial(recovery: dict) -> None:
+    """Use up the one-shot updated boot without GRUB, as GRUB itself would.
+
+    A soft reboot into the updated system skips the boot loader. Afterwards
+    only confirmation retires the fallback; a real restart before that boots
+    the saved system.
+    """
+    if not recovery.get("created"):
+        return
+    subprocess.run(["grub2-editenv", str(BOOT / "grub2/grubenv"), "unset", "nobara_trial", "next_entry"], check=True)
+    environment = grub_environment()
+    if environment.get("nobara_trial") or environment.get("next_entry"):
+        raise UpdateError("Could not use up the updated system's trial boot.")
+    if environment.get("nobara_fallback") != recovery["entry_id"]:
+        raise UpdateError("The automatic fallback is not armed.")
+    os.sync()
+
+
 def confirm_trial(entry: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_.+~-]+", entry) or not (BOOT / "loader/entries" / (entry + ".conf")).is_file():
         raise UpdateError("The confirmed boot entry is unavailable.")

@@ -328,21 +328,28 @@ The usual sequence is:
 
 **Desktop → restart → offline installation → automatic restart → normal startup**
 
-1. You restart. The system automatically enters offline update mode.
+1. You restart. The system automatically enters offline update mode. With
+   **Restart** in DNF App Center or `sudo nobara-sync reboot`, this is a
+   soft reboot: only userspace restarts, without firmware, boot loader or
+   kernel startup, and an encrypted root stays unlocked.
 2. The updater rechecks the saved packages and installed-package state. On
    a supported layout, it prepares rollback data and a recovery boot entry
    before changing system packages.
 3. It installs the prepared transaction and performs required system fixes.
 4. It builds and checks required kernel modules and boot files, then verifies
    the installed packages, dependencies, and Nobara version.
-5. It automatically restarts into the updated system. When a kernel was
-   updated, it selects the newly updated kernel for this boot and checks
-   that the expected kernel is actually running.
+5. It automatically restarts into the updated system. When the running
+   kernel and its modules are unchanged, this is a soft reboot back to the
+   desktop. A full restart follows a new kernel, changed kernel modules
+   (NVIDIA, kmod, DKMS or akmods drivers), CPU microcode, a release upgrade
+   or system fixups. When a kernel was updated, it selects the newly updated
+   kernel for this boot and checks that the expected kernel is actually
+   running.
 6. Startup checks run before the update is marked complete. When a recovery
    target exists, the updated system gets a trial boot with recovery still
    available until confirmation.
 
-**The second restart is expected.** It boots the completed installation,
+**The second restart is expected.** It starts the completed installation,
 including a new kernel when one was installed. You normally do not need to
 choose a boot entry manually. Keep the computer powered on while installation
 and boot-file preparation are in progress.

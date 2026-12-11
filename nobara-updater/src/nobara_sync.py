@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 from nobara_updater.update_client import install_live_update, prepare_update, worker_action
-from nobara_updater.update_state import STATE_DIR, UpdateError, in_installer_root, proxy_settings, read_state, read_status, status_message
+from nobara_updater.update_state import STATE_DIR, UpdateError, in_installer_root, proxy_settings, read_state, read_status, soft_reboot_allowed, status_message
 
 LOG = logging.getLogger("nobara-sync")
 RESULT_PREFIX = "NOBARA_UPDATE_RESULT "
@@ -131,12 +131,36 @@ def update_flatpaks(user):
         LOG.info("No invoking user was identified; only system Flatpaks were updated.")
 
 
+NOTICES_URL = "https://updates.nobaraproject.org/updates.txt"
+NOTICE_COMMANDS = {"cli", "install-updates", "install-fixups", "repair", "prepare-update"}
+
+
+def show_notices():
+    """Print Nobara's update notices before updating, as nobara-sync did before 2.0.
+
+    Never blocks an update: a failed fetch is only logged.
+    """
+    import urllib.request
+    try:
+        request = urllib.request.Request(NOTICES_URL, headers={"User-Agent": "nobara-sync"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            text = response.read(256 * 1024).decode("utf-8", "replace").strip()
+    except (OSError, ValueError) as error:
+        LOG.warning("Could not fetch update notices from %s: %s", NOTICES_URL, error)
+        return
+    if text:
+        print("\n" + "=" * 50 + "\nImportant Notices:\n" + "=" * 50 + "\n" + text + "\n" + "=" * 50, flush=True)
+
+
 def result_message(state):
     status = state.get("status", "idle")
     return dict(status=state.get("status", "idle"), message=status_message(state),
                 reboot_required=bool(state.get("recovery_retry_ready")) or status in {"scheduled", "awaiting-boot"} or
                 (status == "ready" and state.get("execution", {}).get("mode") != "live"),
-                automatic_recovery=state.get("recovery", {}).get("available", False))
+                automatic_recovery=state.get("recovery", {}).get("available", False),
+                # Entering offline mode needs no boot loader or new kernel. A
+                # recovery retry or an installed update awaiting its boot does.
+                soft_reboot=status == "scheduled" and not state.get("recovery_retry_ready") and soft_reboot_allowed())
 
 
 def dispatch(args):
@@ -182,6 +206,8 @@ def dispatch(args):
         run(["/usr/libexec/nobara-update-worker", "installer-update"])
         print(RESULT_PREFIX + json.dumps(result_message(read_state())), flush=True)
         return True
+    if args.command in NOTICE_COMMANDS:
+        show_notices()
     user = original_user(getattr(args, "username", None))
     options = {}
     if getattr(args, "packages", None):

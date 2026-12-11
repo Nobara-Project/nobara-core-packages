@@ -66,6 +66,8 @@ RETIRED = {
     "plasma-workspace-geolocation", "plasma-workspace-geolocation-libs", "python3-torch-rocm-gfx9",
     "python3-torchaudio-rocm-gfx9", "kdelibs-webkit", "kate4-part", "kde-style-breeze",
     "libpostproc-free.x86_64", "libpostproc-free.i686",
+    # No longer used or shipped by Nobara
+    "xwaylandvideobridge",
 }
 NVIDIA = {
     "dkms-nvidia", "nvidia-driver", "libnvidia-ml", "libnvidia-ml.i686", "libnvidia-fbc",

@@ -121,6 +121,15 @@ def load_proxy_settings(path: Path) -> list[str]:
     return sorted(settings)
 
 
+def soft_reboot_allowed(path: Path = Path("/etc/nobara-updater/offline.json")) -> bool:
+    """soft_reboot from the update policy (default true); false if the policy is unreadable."""
+    try:
+        value = json.loads(path.read_text()).get("soft_reboot", True) if path.exists() else True
+    except (OSError, ValueError, AttributeError):
+        return False
+    return value is True
+
+
 def in_installer_root() -> bool:
     """Recognize an actual chroot, never infer one from a missing system bus."""
     result = subprocess.run(["systemd-detect-virt", "--chroot"], capture_output=True, text=True)

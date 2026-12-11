@@ -23,7 +23,7 @@ LEGACY_ACTIONS = {"prepare-codecs": "prepare", "installer-codecs": "installer-up
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["prepare", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-finalize", *LEGACY_ACTIONS])
+    parser.add_argument("action", choices=["prepare", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "restart", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-finalize", *LEGACY_ACTIONS])
     parser.add_argument("--early-upgrade-complete", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--request", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -49,6 +49,15 @@ def main():
                         handlers=[logging.StreamHandler(), RotatingFileHandler(STATE_DIR / "update.log", maxBytes=10 * 1024**2, backupCount=3)])
     if args.action == "status":
         print(json.dumps(read_status()))
+        return 0
+    if args.action == "restart":
+        # Offline mode must always end: any failure here falls back to a
+        # normal restart (the unit also does so if this worker cannot run).
+        try:
+            backend.leave_offline_mode()
+        except Exception:
+            logging.exception("Could not leave offline mode normally; restarting.")
+            return 1
         return 0
     if args.action in {"confirm-stopped", "offline-stopped"}:
         # systemd sets these for ExecStopPost, even if the main worker could

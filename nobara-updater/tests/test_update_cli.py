@@ -33,6 +33,40 @@ class CliTests(unittest.TestCase):
         handover = patch.object(client, "PROXY_DIR", Path(temp.name) / "proxies")
         handover.start()
         self.addCleanup(handover.stop)
+        self.notice_patch = patch.object(cli, "show_notices")
+        self.notices = self.notice_patch.start()
+        self.addCleanup(patch.stopall)
+
+    def test_update_commands_show_nobara_notices_first(self):
+        with patch.object(cli, "prepare_update", return_value=False), contextlib.redirect_stdout(io.StringIO()):
+            for command in ("cli", "prepare-update", "install-updates", "repair"):
+                self.notices.reset_mock()
+                cli.dispatch(cli.parse_args([command]))
+                self.notices.assert_called_once()
+        with patch.object(cli, "worker_action", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+            self.notices.reset_mock()
+            cli.dispatch(cli.parse_args(["schedule-update"]))
+            self.notices.assert_not_called()
+
+    def test_notices_are_printed_and_a_failed_fetch_never_blocks_the_update(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = "December 10 2026\nNew theme\n".encode()
+        self.notice_patch.stop()
+        import urllib.request
+        with patch.object(urllib.request, "urlopen", return_value=response) as fetch, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            cli.show_notices()
+        self.assertEqual(fetch.call_args.args[0].full_url, cli.NOTICES_URL)
+        self.assertEqual(fetch.call_args.kwargs, {"timeout": 5})
+        self.assertIn("Important Notices:", output.getvalue())
+        self.assertIn("New theme", output.getvalue())
+        for error in (OSError("Network is unreachable"), urllib.error.URLError("timed out")):
+            with patch.object(urllib.request, "urlopen", side_effect=error), \
+                 contextlib.redirect_stdout(io.StringIO()) as output, self.assertLogs(cli.LOG, "WARNING"):
+                cli.show_notices()
+            self.assertEqual(output.getvalue(), "")
 
     def test_app_center_invocations_and_legacy_username_are_supported(self):
         self.assertEqual(cli.parse_args([]).command, "cli")

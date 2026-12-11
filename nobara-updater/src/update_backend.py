@@ -13,8 +13,8 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
-from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
+from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
+from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
 from .update_report import arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice
 from .update_origins import annotate_failure
 from .update_progress import OfflineProgress, PackageProgress
@@ -101,7 +101,8 @@ def job_directory(state: dict, root: Path = STATE_DIR) -> Path:
 
 def policy() -> dict:
     path = Path("/etc/nobara-updater/offline.json")
-    settings = {"require_recovery": False, "require_offline_recovery": False, "prepare_attempts": 3, "live_updates": True}
+    settings = {"require_recovery": False, "require_offline_recovery": False, "prepare_attempts": 3, "live_updates": True,
+                "soft_reboot": True}
     if path.exists():
         settings.update(json.loads(path.read_text()))
     if not isinstance(settings["require_recovery"], bool):
@@ -110,6 +111,8 @@ def policy() -> dict:
         raise UpdateError("require_offline_recovery must be true or false.")
     if not isinstance(settings["live_updates"], bool):
         raise UpdateError("live_updates must be true or false.")
+    if not isinstance(settings["soft_reboot"], bool):
+        raise UpdateError("soft_reboot must be true or false.")
     attempts = settings["prepare_attempts"]
     if not isinstance(attempts, int) or not 1 <= attempts <= 5:
         raise UpdateError("prepare_attempts must be between 1 and 5.")
@@ -428,7 +431,20 @@ def schedule(root: Path = STATE_DIR, *, reboot: bool = False) -> None:
         write_state(root, state, "scheduled")
         os.sync()
     if reboot:
-        run(["systemctl", "reboot"])
+        # Nothing has changed yet, so the running kernel can always host the
+        # installation: restart only userspace into offline mode.
+        restart_system(soft=policy()["soft_reboot"])
+
+
+def restart_system(*, soft: bool, block: bool = True) -> None:
+    """Soft reboot (userspace only) if asked and possible, else a normal reboot."""
+    options = [] if block else ["--no-block"]
+    if soft:
+        LOG.info("Running: systemctl %s", " ".join([*options, "soft-reboot"]))
+        if subprocess.run(["systemctl", *options, "soft-reboot"]).returncode == 0:
+            return
+        LOG.warning("A soft reboot is not available; restarting normally.")
+    run(["systemctl", *options, "reboot"])
 
 
 def check_offline_service() -> None:
@@ -789,7 +805,9 @@ def execute(root: Path = STATE_DIR) -> None:
         SPLASH.start(release_upgrade=state.get("source_release") != state.get("target_release"))
         announce("Preparing recovery files. Keep the computer powered on.")
         recovery = create_recovery(job, state["recovery"], boot_space=state.get("boot_space", {}))
-        write_state(root, state, "installing", started=True, recovery=recovery)
+        # A soft return to the desktop keeps this kernel's loaded modules
+        write_state(root, state, "installing", started=True, recovery=recovery, booted_kernel=os.uname().release,
+                    booted_modules=module_tree_digest(os.uname().release))
         arm_report(state)
         trial_boot(recovery)
         announce("Installing the Nobara system update. Keep the computer powered on; this can take several minutes.", percent=5)
@@ -1096,6 +1114,81 @@ def validate_boot(packages: list[dict], *, rebuild_all: bool = False, preserved_
     return skipped
 
 
+
+MICROCODE_PACKAGES = {"microcode_ctl", "amd-ucode-firmware"}
+
+
+def real_reboot_reasons(state: dict, *, running: str | None = None) -> list[str]:
+    """Why the updated system needs a full restart; empty if a soft reboot is enough.
+
+    A soft reboot restarts userspace on the running kernel with its loaded
+    modules, sysctl state and microcode. It is used only when those still
+    match the updated system.
+    """
+    running = running or os.uname().release
+    reasons = []
+    kernel = state.get("boot_selection", {}).get("kernel") or newest_updated_kernel(state.get("packages", []))
+    if kernel and kernel != running:
+        reasons.append(f"The updated system boots kernel {kernel}")
+    if state.get("booted_kernel") != running:
+        reasons.append("Installation ran on a different kernel than the one recorded")
+    elif not state.get("booted_modules") or module_tree_digest(running) != state["booted_modules"]:
+        reasons.append(f"Kernel modules for {running} changed")
+    if state.get("source_release") != state.get("target_release"):
+        reasons.append("Nobara release upgrade")
+    if state.get("migrations", {}).get("hooks"):
+        reasons.append("System configuration fixups")
+    names = {p["name"] for p in state.get("packages", []) if p.get("action") != "Reason Change"}
+    drivers = sorted(n for n in names if "nvidia" in n or n.startswith(("kmod-", "akmod-", "dkms-")) or n in {"dkms", "akmods"})
+    if drivers:
+        reasons.append("Kernel driver packages: " + ", ".join(drivers))
+    if names & MICROCODE_PACKAGES:
+        reasons.append("CPU microcode")
+    if not policy()["soft_reboot"]:
+        reasons.append("Soft reboots are disabled in /etc/nobara-updater/offline.json")
+    return reasons
+
+
+def leave_offline_mode(root: Path = STATE_DIR) -> None:
+    """End offline mode after a successful installation: soft reboot or restart.
+
+    /run survives a soft reboot. Clear what only offline mode may use, and
+    use up the trial boot that GRUB would otherwise consume.
+    """
+    with update_lock(root):
+        state = read_state(root)
+        soft = state.get("status") == "awaiting-boot" and state.get("restart") == "soft"
+        if soft:
+            try:
+                consume_trial(state.get("recovery", {}))
+                run(["systemctl", "unmask", "--runtime", "ctrl-alt-del.target", "packagekit.service"])
+                Path("/run/nobara-updater-offline").unlink(missing_ok=True)
+                write_state(root, state, state["status"], soft_returned=True)
+            except Exception:
+                LOG.warning("Could not prepare a soft reboot; restarting normally.", exc_info=True)
+                soft = False
+                rearm_trial(state)
+    if soft:
+        LOG.info("Returning to the updated system with a soft reboot.")
+        if subprocess.run(["systemctl", "--no-block", "soft-reboot"]).returncode == 0:
+            return
+        LOG.warning("A soft reboot is not available; restarting normally.")
+        with update_lock(root):
+            rearm_trial(read_state(root))
+    run(["systemctl", "--no-block", "reboot"])
+
+
+def rearm_trial(state: dict) -> None:
+    """Let GRUB boot the updated system once after all; without it, the saved system boots."""
+    if not state.get("trial_entry") or not state.get("recovery", {}).get("created"):
+        return
+    try:
+        trial_boot(state["recovery"], state["trial_entry"])
+    except Exception:
+        LOG.warning("Could not arm the updated system's boot; the saved system starts instead and the update "
+                    "can be retried from there.", exc_info=True)
+
+
 def finalize(root: Path = STATE_DIR, *, installer: bool = False, live: bool = False) -> None:
     if installer and not in_installer_root():
         raise UpdateError("Installer validation requires an actual chroot target.")
@@ -1163,6 +1256,11 @@ def finalize(root: Path = STATE_DIR, *, installer: bool = False, live: bool = Fa
                 entry = state.get("boot_selection", {}).get("entry") or Path(state["recovery"]["entry"]).stem
                 write_state(root, state, status, trial_entry=entry)
                 trial_boot(state["recovery"], entry)
+            if not live and not installer:
+                reasons = real_reboot_reasons(state)
+                write_state(root, state, status, restart="reboot" if reasons else "soft", restart_reasons=reasons)
+                LOG.info("Leaving offline mode with %s.", "a restart: " + "; ".join(reasons) if reasons
+                         else "a soft reboot: the running kernel and its modules are unchanged")
             if live:
                 LOG.info("Application installation and validation finished.")
             elif installer:
@@ -1237,6 +1335,46 @@ NO_ROLLBACK_FAILURE = (
 
 def recover(root: Path = STATE_DIR) -> bool:
     """Return True only when a guarded recovery restart is needed."""
+    if not recover_locked(root):
+        if offline_boot():
+            # Nothing was installed, but nothing else ends offline mode: the
+            # trigger that system-update-cleanup.service needs is already gone.
+            return_unchanged(root)
+        return False
+    return True
+
+
+def offline_boot() -> bool:
+    """Whether this boot (or soft reboot) is running the offline update target."""
+    if Path("/run/nobara-updater-offline").exists():
+        return True
+    try:
+        result = subprocess.run(["systemctl", "show", "--property=ActiveState", "--value", "system-update.target"],
+                                capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() in {"active", "activating"}
+
+
+def return_unchanged(root: Path = STATE_DIR) -> None:
+    """Leave offline mode after a failure before any package changed.
+
+    No rollback or GRUB change is involved, so a soft reboot is safe; the
+    desktop reports the saved failure.
+    """
+    LOG.warning("The update stopped before changing the system; returning to the desktop.")
+    try:
+        run(["systemctl", "unmask", "--runtime", "ctrl-alt-del.target", "packagekit.service"])
+        Path("/run/nobara-updater-offline").unlink(missing_ok=True)
+    except Exception:
+        LOG.warning("Could not clear offline mode; restarting normally.", exc_info=True)
+    else:
+        if policy()["soft_reboot"] and subprocess.run(["systemctl", "--no-block", "soft-reboot"]).returncode == 0:
+            return
+    run(["systemctl", "--no-block", "reboot"])
+
+
+def recover_locked(root: Path) -> bool:
     with update_lock(root):
         state = read_state(root)
         if state.get("status") in {"complete", "recovered", "live-complete"}:

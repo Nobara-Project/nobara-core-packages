@@ -19,7 +19,9 @@ ExecCondition=/usr/libexec/nobara-update-worker own-trigger
 # (nobara-core-packages#164). Keep it masked, and stopped, for this boot only.
 ExecStartPre=-/usr/bin/systemctl mask --runtime --now ctrl-alt-del.target packagekit.service
 ExecStart=/usr/libexec/nobara-update-worker execute
-ExecStartPost=/usr/bin/systemctl --no-block reboot
+# Soft reboot back to the updated system when its kernel and modules are the
+# ones running, else restart. A normal restart if the worker cannot decide.
+ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || exec /usr/bin/systemctl --no-block reboot'
 ExecStopPost=-/usr/libexec/nobara-update-worker offline-stopped
 TimeoutStartSec=infinity
 TimeoutStopSec=infinity

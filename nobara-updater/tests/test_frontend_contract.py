@@ -265,7 +265,7 @@ class FrontendContractTests(unittest.TestCase):
 @unittest.skipUnless((ROOT / "appcenter/ui.py").is_file(), "dnf-app-center checkout unavailable")
 class FrontendRebootTests(unittest.TestCase):
     def setUp(self):
-        self.ns = functions_from_file("ui.py", {"_can_reboot", "_on_reboot_clicked", "_reboot_finished",
+        self.ns = functions_from_file("ui.py", {"_can_reboot", "_on_reboot_clicked", "_request_restart", "_reboot_finished",
                                                "_reboot_failed", "_refresh_queue_page"}, "MainWindow")
         self.gio = types.SimpleNamespace(Subprocess=Mock(), SubprocessFlags=types.SimpleNamespace(STDOUT_PIPE=1, STDERR_PIPE=2))
         self.ns.update(Gio=self.gio, GLib=types.SimpleNamespace(Error=RuntimeError), _=lambda text: text)
@@ -273,7 +273,7 @@ class FrontendRebootTests(unittest.TestCase):
         self.window = types.SimpleNamespace(queue_items=[self.item], queue_worker_running=False,
                                             _reboot_in_progress=False, reboot_button=Mock(),
                                             _show_info_popup=Mock(), _show_toast=Mock())
-        for name in ("_can_reboot", "_on_reboot_clicked", "_reboot_finished", "_reboot_failed", "_refresh_queue_page"):
+        for name in ("_can_reboot", "_on_reboot_clicked", "_request_restart", "_reboot_finished", "_reboot_failed", "_refresh_queue_page"):
             setattr(self.window, name, types.MethodType(self.ns[name], self.window))
 
     def test_only_successful_explicit_reboot_result_enables_idle_button(self):
@@ -308,7 +308,7 @@ class FrontendRebootTests(unittest.TestCase):
         self.window._on_reboot_clicked(None)
         self.gio.Subprocess.new.assert_called_once_with(["systemctl", "reboot"], 3)
         process = self.gio.Subprocess.new.return_value
-        process.communicate_utf8_async.assert_called_once_with(None, None, self.window._reboot_finished)
+        process.communicate_utf8_async.assert_called_once_with(None, None, self.window._reboot_finished, False)
         self.window.reboot_button.set_sensitive.assert_called_with(False)
         self.window._on_reboot_clicked(None)
         self.gio.Subprocess.new.assert_called_once()
@@ -331,6 +331,40 @@ class FrontendRebootTests(unittest.TestCase):
                     self.window._reboot_finished(process, Mock())
                 self.assertTrue(self.window._can_reboot())
                 self.window.reboot_button.set_sensitive.assert_called_with(True)
+                self.assertEqual(self.window._show_info_popup.call_args.args[0], "Unable to reboot")
+
+    def finish(self, process, ok, stderr="", soft=False):
+        process.communicate_utf8_finish.return_value = (True, "", stderr)
+        process.communicate_utf8_finish.side_effect = None
+        process.get_successful.return_value = ok
+        self.window._reboot_finished(process, Mock(), soft)
+
+    def test_soft_reboot_is_used_when_the_updater_allows_it(self):
+        self.item.update_result = {"reboot_required": True, "soft_reboot": True}
+        self.window._on_reboot_clicked(None)
+        self.gio.Subprocess.new.assert_called_once_with(["systemctl", "soft-reboot"], 3)
+        process = self.gio.Subprocess.new.return_value
+        process.communicate_utf8_async.assert_called_once_with(None, None, self.window._reboot_finished, True)
+        self.finish(process, True, soft=True)
+        self.window._show_toast.assert_called_once_with("Restart requested.")
+
+    def test_unsupported_soft_reboot_falls_back_to_a_normal_restart(self):
+        self.item.update_result = {"reboot_required": True, "soft_reboot": True}
+        self.window._on_reboot_clicked(None)
+        process = self.gio.Subprocess.new.return_value
+        self.finish(process, False, "Unknown command verb soft-reboot.", soft=True)
+        self.assertEqual(self.gio.Subprocess.new.call_args_list[-1].args[0], ["systemctl", "reboot"])
+        self.window._show_info_popup.assert_not_called()
+
+    def test_cancelled_or_inhibited_soft_reboot_is_not_retried_as_a_restart(self):
+        for message in ("Access denied", "Interactive authentication required.", "Operation inhibited by \"KDE\""):
+            with self.subTest(message=message):
+                self.gio.Subprocess.new.reset_mock()
+                self.window._reboot_in_progress = False
+                self.item.update_result = {"reboot_required": True, "soft_reboot": True}
+                self.window._on_reboot_clicked(None)
+                self.finish(self.gio.Subprocess.new.return_value, False, message, soft=True)
+                self.gio.Subprocess.new.assert_called_once()
                 self.assertEqual(self.window._show_info_popup.call_args.args[0], "Unable to reboot")
 
 

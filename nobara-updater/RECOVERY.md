@@ -69,8 +69,10 @@ For updates that require restarting, when automatic rollback is available:
 5. Restart if the updater asks you to. The system automatically enters
    offline update mode and attempts installation.
 6. If installation succeeds, it restarts into the updated system using the
-   selected kernel. If installation or startup validation fails again, it
-   returns to recovery.
+   selected kernel (a soft reboot when the kernel and its drivers did not
+   change). If installation or startup validation fails again, it returns to
+   recovery. If the updated system stops responding before it is confirmed,
+   restart the computer: the saved system starts.
 7. If the same failure persists, save the report bundle or upload the logs
    and share them with Nobara support. Resolve the cause before repeating
    the update.
@@ -121,6 +123,11 @@ Some conflicts are detected before packages change. No reboot or rollback
 is needed to address that failure. Review the error, resolve the conflict,
 and run the updater again. Restart only if the updater asks you to after
 preparing the new update.
+
+The same applies when offline update mode stops before changing anything,
+for example because the downloaded files no longer match or installed
+packages changed since preparation. The updater leaves offline mode by
+itself, with a soft reboot when available, and the desktop shows the error.
 
 ### If GRUB's boot entries are turned off
 

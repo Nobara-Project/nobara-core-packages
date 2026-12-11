@@ -214,6 +214,24 @@ class KernelWorkflowTests(unittest.TestCase):
         backend.SPLASH.start.assert_called_once_with(release_upgrade=False, percent=90)
         self.assertEqual(backend.announce.call_args.kwargs, {"percent": 100})
 
+    def test_finalization_records_how_offline_mode_ends(self):
+        # A new kernel needs the boot loader; the same kernel and modules allow a soft reboot
+        for newest, running, expected in ((KERNEL, "older-kernel", "reboot"), (None, KERNEL, "soft")):
+            with self.subTest(expected=expected):
+                state.write_state(self.root, dict(self.saved, booted_kernel=running, booted_modules="digest",
+                                                  packages=[dict(name="firefox", action="Upgrade", nevra="firefox-1-1.x86_64")]),
+                                  "validating")
+                with patch.object(backend, "validate_boot", return_value=[]), \
+                     patch.object(backend, "newest_updated_kernel", return_value=newest), \
+                     patch.object(backend.os, "uname", return_value=Mock(release=running)), \
+                     patch.object(backend, "module_tree_digest", return_value="digest"), \
+                     patch.object(backend, "policy", return_value=dict(soft_reboot=True)), \
+                     patch.object(backend, "pin_kernel", return_value=dict(kernel=KERNEL, entry="normal", loader="grub")):
+                    backend.finalize(self.root)
+                saved = state.read_state(self.root)
+                self.assertEqual(saved["restart"], expected)
+                self.assertEqual(bool(saved["restart_reasons"]), expected == "reboot")
+
     def test_boot_validation_failure_never_pins_kernel(self):
         with patch.object(backend, "validate_boot", side_effect=state.UpdateError("module build failed")), \
              patch.object(backend, "pin_kernel") as pin:

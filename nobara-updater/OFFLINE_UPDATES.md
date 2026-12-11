@@ -617,7 +617,22 @@ updates. Administrators can use `/etc/nobara-updater/offline.json`:
 `require_recovery: true` requires recovery and also forces offline installation. To require offline
 installation without requiring automatic recovery, set `live_updates: false`.
 Without installer/administrator settings, the defaults are `live_updates: true`,
-`require_recovery: false`, and `require_offline_recovery: false`.
+`require_recovery: false`, `require_offline_recovery: false`, and
+`soft_reboot: true`.
+
+`soft_reboot: true` lets the updater enter and leave offline mode with
+`systemctl soft-reboot`, which restarts userspace on the running kernel. Entry
+is always soft: nothing has changed yet. The return is soft only when the
+recorded running kernel and a digest of its module tree are unchanged and the
+transaction has no kernel driver, NVIDIA, microcode, release-upgrade or fixup
+changes; `finalize` saves the decision and its reasons as `restart` and
+`restart_reasons`. Before a soft return, the worker clears the offline-only
+runtime masks and `/run/nobara-updater-offline` (`/run` survives a soft
+reboot) and uses up the trial boot itself, as GRUB would: if the updated
+desktop fails before confirmation, a real restart boots the saved system. If
+a soft reboot is unavailable or refused, the updater restarts normally.
+Rollback and recovery restarts are always real restarts. `soft_reboot: false`
+always restarts normally.
 
 Attempts must be 1–5. Deterministic policy/validation failures are not retried.
 Only preparation can retry. An interrupted or failed installation blocks a new

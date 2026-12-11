@@ -721,6 +721,27 @@ def retire_abandoned_kernels(job: str) -> list[str]:
     return retired
 
 
+def module_tree_digest(kernel: str) -> str:
+    """Digest of a kernel's module tree: every path, its size and mtime, and link targets.
+
+    A soft reboot keeps the running kernel and its loaded modules, so the
+    updated system may only return that way if this tree did not change.
+    """
+    import hashlib
+    if not re.fullmatch(r"[A-Za-z0-9_.+~-]+", kernel):
+        raise UpdateError("Invalid kernel version.")
+    tree = MODULES / kernel
+    digest = hashlib.sha256()
+    for directory, directories, files in os.walk(tree):
+        directories.sort()
+        for name in sorted(files + [d for d in directories if (Path(directory) / d).is_symlink()]):
+            path = Path(directory) / name
+            info = path.lstat()
+            target = os.readlink(path) if path.is_symlink() else ""
+            digest.update(f"{path.relative_to(tree)}\0{info.st_size}\0{info.st_mtime_ns}\0{target}\n".encode())
+    return digest.hexdigest()
+
+
 RESCUE_BUILD_DIR = Path("/var/tmp")
 
 
