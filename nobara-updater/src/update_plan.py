@@ -884,6 +884,18 @@ def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[st
             available.filter_arch([installed["arch"]])
             if available.empty():
                 migrations.remove.add(f'{installed["name"]}.{installed["arch"]}')
+        # A rename whose replacement no repository offers stays as it is.
+        from .update_migrations import RENAMED
+        for old_name, new_name in RENAMED.items():
+            if new_name not in migrations.install:
+                continue
+            available = rpm_api.PackageQuery(base)
+            available.filter_available()
+            available.filter_name([new_name])
+            if available.empty():
+                LOG.info("Keeping %s: its replacement %s is not available.", old_name, new_name)
+                migrations.install.discard(new_name)
+                migrations.remove.discard(old_name)
         module_builders = any(p["name"] in {"dkms", "akmods"} or p["name"].startswith(("dkms-", "akmod-")) for p in inventory)
         # Standard installs read the Plymouth configuration themselves.
         theme = None

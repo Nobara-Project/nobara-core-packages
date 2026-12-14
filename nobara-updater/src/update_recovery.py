@@ -342,13 +342,38 @@ def recovery_options(options: str, recovery: dict, *, restored: bool = False) ->
     return replace_subvolume(" ".join(tokens + ["root=UUID=" + uuid]), subvolume)
 
 
+def normalize_bls(text: str) -> str:
+    """Drop blank lines. kernel-install ends entries with one, and GRUB stops reading at it."""
+    return "".join(line + "\n" for line in text.splitlines() if line.strip())
+
+
+def bls_fields(text: str) -> tuple[dict[str, list[str]], bool]:
+    """Read an entry as GRUB's blscfg does: (fields, whether every line was read).
+
+    GRUB skips comments, separates a key at the first space (else tab), and
+    stops reading the entry at the first line without a key and value.
+    """
+    fields = {}
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        line = line.lstrip(" \t")
+        if line.startswith("#"):
+            continue
+        separator = line.find(" ")
+        if separator < 0:
+            separator = line.find("\t")
+        if separator < 0 or separator == len(line) - 1:
+            return fields, not any(rest.strip() for rest in lines[index:])
+        fields.setdefault(line[:separator], []).append(line[separator + 1:].lstrip(" \t"))
+    return fields, True
+
+
 def validate_recovery_entry(text: str, recovery: dict, *, restored: bool = False) -> None:
     """A fallback must use this job's saved images and exact root selectors."""
-    fields = {}
-    for line in text.splitlines():
-        parts = line.split(None, 1)
-        if len(parts) == 2:
-            fields.setdefault(parts[0], []).append(parts[1])
+    fields, complete = bls_fields(text)
+    if not complete:
+        # nobara-core-packages#185: an initrd after a blank line was never read
+        raise UpdateError("The recovery boot entry has lines that GRUB would not read.")
     if any(len(fields.get(key, [])) != 1 for key in ("linux", "options", "version")) or not fields.get("initrd"):
         raise UpdateError("The recovery boot entry is incomplete or ambiguous.")
     options = fields["options"][0]
@@ -373,8 +398,10 @@ def validate_recovery_entry(text: str, recovery: dict, *, restored: bool = False
 def save_recovery_entry(recovery: dict, text: str, *, restored_text: str | None = None) -> None:
     """Keep trusted copies outside the BLS directory rewritten by RPM hooks."""
     archive = recovery_archive(recovery)
+    text = normalize_bls(text)
     validate_recovery_entry(text, recovery)
     if restored_text is not None:
+        restored_text = normalize_bls(restored_text)
         validate_recovery_entry(restored_text, recovery, restored=True)
         write_boot_file(archive / "restored-entry.conf", text=restored_text)
         write_boot_file(BOOT / "loader/entries" / ("nobara-restored-" + archive.name + ".conf"), text=restored_text)
@@ -409,6 +436,8 @@ def restore_recovery_entry(recovery: dict, *, verify_images: bool = False) -> No
             for key in ("linux", "initrd"):
                 text = re.sub(r"(?m)^" + key + r"\s+(.+)$",
                               lambda match: key + " " + " ".join(expand_bls(key, match[1], variables)), text)
+        # Repairs entries saved by 2.0.2-21 and earlier (nobara-core-packages#185)
+        text = normalize_bls(text)
         validate_recovery_entry(text, recovery, restored=restored)
         if verify_images:
             for line in text.splitlines():
@@ -423,7 +452,7 @@ def restore_recovery_entry(recovery: dict, *, verify_images: bool = False) -> No
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         replacements.append((saved, entry, text))
     for saved, entry, text in replacements:
-        if not saved.exists():
+        if not saved.exists() or saved.read_text() != text:
             write_boot_file(saved, text=text)
         if not entry.exists() or entry.read_text() != text:
             LOG.warning("Restoring recovery boot entry %s after its contents changed.", entry.name)

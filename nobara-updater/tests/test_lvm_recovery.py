@@ -182,6 +182,53 @@ class LvmTunedEntryTests(unittest.TestCase):
     def options(self, entry):
         return next(line[8:] for line in entry.read_text().splitlines() if line.startswith("options "))
 
+    def kernel_install_entry(self):
+        # kernel-install writes initrd before options and ends with a blank line
+        self.entry.write_text("title Nobara\nversion test-kernel\nlinux /vmlinuz\ninitrd /initramfs $tuned_initrd\n"
+                              "options $kernelopts $tuned_params\ngrub_users $grub_users\ngrub_arg --unrestricted\n"
+                              "grub_class nobara\n\n")
+
+    def test_grub_reads_the_recovery_initrd_of_a_kernel_install_entry(self):
+        # nobara-core-packages#185: an initrd after the blank line booted without initramfs
+        self.kernel_install_entry()
+        self.create()
+        for entry in (self.recovery_entry, self.restored, self.archive / "recovery-entry.conf"):
+            with self.subTest(entry=entry.name):
+                fields, complete = recovery.bls_fields(entry.read_text())
+                self.assertTrue(complete)
+                self.assertNotIn("", entry.read_text().splitlines())
+                self.assertEqual(len(fields["initrd"]), 1)
+        fields, _ = recovery.bls_fields(self.recovery_entry.read_text())
+        self.assertEqual(fields["initrd"], [f"/nobara-updater/{JOB}/recovery.img"])
+        self.assertIn("nobara.rollback=" + JOB, fields["options"][0])
+        restored, _ = recovery.bls_fields(self.restored.read_text())
+        self.assertNotEqual(fields["title"], restored["title"])
+        self.assertIn("restore previous system", fields["title"][0])
+
+    def test_entries_saved_with_the_initrd_after_a_blank_line_are_repaired(self):
+        self.kernel_install_entry()
+        saved = self.create()
+        broken = "\n".join(line for line in self.recovery_entry.read_text().splitlines()
+                           if not line.startswith("initrd ")) + f"\n\ninitrd /nobara-updater/{JOB}/recovery.img\n"
+        for path in (self.recovery_entry, self.archive / "recovery-entry.conf"):
+            path.write_text(broken)
+        recovery.restore_recovery_entry(saved)
+        for path in (self.recovery_entry, self.archive / "recovery-entry.conf"):
+            fields, complete = recovery.bls_fields(path.read_text())
+            self.assertTrue(complete)
+            self.assertEqual(fields["initrd"], [f"/nobara-updater/{JOB}/recovery.img"])
+
+    def test_validation_reads_entries_as_grub_does(self):
+        saved = self.create()
+        text = self.recovery_entry.read_text()
+        initrd = next(line for line in text.splitlines() if line.startswith("initrd "))
+        unread = text.replace(initrd + "\n", "") + "\n" + initrd + "\n"
+        for bad in (unread, text.replace(initrd, "initrd")):
+            with self.subTest(bad=bad), self.assertRaises(UpdateError):
+                recovery.validate_recovery_entry(bad, saved)
+        # Comments and indentation are read past, as GRUB does
+        recovery.validate_recovery_entry("# saved by nobara-updater\n" + text.replace(initrd, "  " + initrd), saved)
+
     def test_package_hook_cannot_erase_lvm_merge_or_restored_root_options(self):
         saved = self.create()
         expected = {entry: entry.read_text() for entry in (self.restored, self.recovery_entry)}

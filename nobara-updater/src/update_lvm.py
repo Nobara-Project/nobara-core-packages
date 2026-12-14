@@ -213,13 +213,15 @@ def create(job, layout):
         return tokens + ["root=/dev/" + origin_path, "rd.lvm.lv=" + origin_path]
 
     for line in entry.read_text().splitlines():
+        if not line.strip():
+            continue  # GRUB stops reading an entry at a blank line
         fields = line.split(None, 1)
         if len(fields) != 2:
             lines.append(line)
             continue
         key, value = fields
         if key == "title":
-            line = "title Nobara — previous system (" + job_id[:8] + ")"
+            line = "title Nobara — previous kernel (" + job_id[:8] + ")"
         elif key in {"linux", "initrd"}:
             line = key + " " + " ".join("/" + str((destination / Path(p).name).relative_to(BOOT)) for p in expand_bls(key, value, env))
         elif key == "options":
@@ -235,9 +237,22 @@ def create(job, layout):
     if options is None:
         raise UpdateError("Recovery boot entry is missing root options.")
     # A separate normal entry keeps copied old boot files usable after merge.
-    recovery_lines = [line for line in lines if not line.startswith("initrd ")]
-    recovery_lines += ["initrd /" + str(image.relative_to(BOOT))]
-    recovery_lines = [("options " + " ".join(options) + " noresume nobara.rollback=" + job_id) if line.startswith("options ") else line for line in recovery_lines]
+    # Replace initrd in place: the source entry's own position is one GRUB reads
+    recovery_lines, placed = [], False
+    for line in lines:
+        if line.startswith("initrd "):
+            if not placed:
+                recovery_lines.append("initrd /" + str(image.relative_to(BOOT)))
+                placed = True
+        elif line.startswith("options "):
+            recovery_lines.append("options " + " ".join(options) + " noresume nobara.rollback=" + job_id)
+        elif line.startswith("title "):
+            # Distinct from the restored entry, which boots the root without merging the snapshot
+            recovery_lines.append("title Nobara — restore previous system (" + job_id[:8] + ")")
+        else:
+            recovery_lines.append(line)
+    if not placed:
+        raise UpdateError("Recovery boot entry is missing an initrd line.")
     entry_id = "nobara-recovery-" + job_id
     result = dict(layout, created=True, entry_id=entry_id, snapshot=snap,
                   snapshot_uuid=row["lv_uuid"], restored_entry=values["restored_entry"])

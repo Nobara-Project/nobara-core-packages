@@ -14,8 +14,10 @@ from collections import deque
 from pathlib import Path
 
 from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
+from .update_power import low_battery
 from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
-from .update_report import arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice
+from .update_report import (arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice,
+                            publish_postponed_notice, clear_postponed_notice)
 from .update_origins import annotate_failure
 from .update_progress import OfflineProgress, PackageProgress
 from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, UpdateError, atomic_json, file_digest,
@@ -24,7 +26,7 @@ from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, UpdateErr
 
 LOG = logging.getLogger(__name__)
 SPLASH = OfflineProgress()
-ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py")
+ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py", "update_power.py")
 # nobara-repos is early too: its scriptlet restores the user's kernel family and
 # NVIDIA branch, which the main plan must resolve against. A wrongly enabled
 # branch can make the main transaction fail, so it could never arrive there.
@@ -102,7 +104,7 @@ def job_directory(state: dict, root: Path = STATE_DIR) -> Path:
 def policy() -> dict:
     path = Path("/etc/nobara-updater/offline.json")
     settings = {"require_recovery": False, "require_offline_recovery": False, "prepare_attempts": 3, "live_updates": True,
-                "soft_reboot": True}
+                "soft_reboot": True, "min_battery_percent": 20}
     if path.exists():
         settings.update(json.loads(path.read_text()))
     if not isinstance(settings["require_recovery"], bool):
@@ -116,7 +118,15 @@ def policy() -> dict:
     attempts = settings["prepare_attempts"]
     if not isinstance(attempts, int) or not 1 <= attempts <= 5:
         raise UpdateError("prepare_attempts must be between 1 and 5.")
+    battery = settings["min_battery_percent"]
+    if isinstance(battery, bool) or not isinstance(battery, int) or not 0 <= battery <= 100:
+        raise UpdateError("min_battery_percent must be between 0 and 100.")
     return settings
+
+
+def battery_message(percent: int) -> str:
+    return (f"The battery is at {percent}%. Connect the charger before installing the system update; "
+            "an update interrupted by an empty battery needs recovery.")
 
 
 KEPT_DOWNLOAD_DAYS = 14
@@ -428,9 +438,16 @@ def schedule(root: Path = STATE_DIR, *, reboot: bool = False) -> None:
             TRIGGER.symlink_to(root)
         # If power is lost between symlink creation and this write, execute
         # also accepts READY, but only when our exact trigger is present.
-        write_state(root, state, "scheduled")
+        write_state(root, state, "scheduled", postponed=None)
         os.sync()
+        try:
+            clear_postponed_notice()
+        except OSError:
+            LOG.warning("Could not clear the postponement notice.", exc_info=True)
     if reboot:
+        percent = low_battery(policy()["min_battery_percent"])
+        if percent is not None:
+            raise UpdateError(battery_message(percent) + " The update stays scheduled for the next restart.")
         # Nothing has changed yet, so the running kernel can always host the
         # installation: restart only userspace into offline mode.
         restart_system(soft=policy()["soft_reboot"])
@@ -794,6 +811,18 @@ def execute(root: Path = STATE_DIR) -> None:
             raise UpdateError("An installer transaction cannot be replayed by the boot service.")
         if state.get("status") not in {"ready", "scheduled"}:
             raise UpdateError("Unexpected offline update state; refusing to replay an interrupted installation.")
+        percent = low_battery(policy()["min_battery_percent"])
+        if percent is not None:
+            # Nothing has changed. Keep the prepared update, but unscheduled:
+            # with the trigger, every restart on battery would come back here.
+            TRIGGER.unlink()
+            write_state(root, state, "ready", postponed=battery_message(percent))
+            LOG.warning("%s Installation postponed.", state["postponed"])
+            try:
+                publish_postponed_notice(state["job"], state["postponed"])
+            except Exception:
+                LOG.warning("Could not publish the postponement notice.", exc_info=True)
+            return
         job = job_directory(state, root)
         verify_files(job, state["files"])
         if state["fingerprint"] != rpm_fingerprint():
@@ -1157,6 +1186,8 @@ def leave_offline_mode(root: Path = STATE_DIR) -> None:
     """
     with update_lock(root):
         state = read_state(root)
+        # Postponed before installing (low battery): nothing changed
+        postponed = state.get("status") == "ready" and bool(state.get("postponed")) and not state.get("started")
         soft = state.get("status") == "awaiting-boot" and state.get("restart") == "soft"
         if soft:
             try:
@@ -1168,6 +1199,9 @@ def leave_offline_mode(root: Path = STATE_DIR) -> None:
                 LOG.warning("Could not prepare a soft reboot; restarting normally.", exc_info=True)
                 soft = False
                 rearm_trial(state)
+    if postponed:
+        return_unchanged(root)
+        return
     if soft:
         LOG.info("Returning to the updated system with a soft reboot.")
         if subprocess.run(["systemctl", "--no-block", "soft-reboot"]).returncode == 0:

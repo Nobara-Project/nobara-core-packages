@@ -70,15 +70,22 @@ RETIRED = {
     "xwaylandvideobridge",
 }
 NVIDIA = {
-    "dkms-nvidia", "nvidia-driver", "libnvidia-ml", "libnvidia-ml.i686", "libnvidia-fbc",
+    "dkms-nvidia", "nvidia-driver", "libnvidia-fbc",
     "nvidia-driver-cuda", "nvidia-driver-cuda-libs", "nvidia-driver-cuda-libs.i686",
     "nvidia-driver-libs", "nvidia-driver-libs.i686", "nvidia-kmod-common", "nvidia-libXNVCtrl",
-    "nvidia-modprobe", "nvidia-persistenced", "nvidia-settings", "nvidia-xconfig",
-    "libva-nvidia-driver", "nvidia-gpu-firmware", "libnvidia-cfg",
+    "nvidia-modprobe", "nvidia-persistenced", "nvidia-settings",
+    "libva-nvidia-driver", "nvidia-gpu-firmware",
 }
-# Required by the replacement stack (nvidia-driver-libs, nvidia-driver-cuda-libs)
-# but not available on every branch, so keep them without forcing an install.
-NVIDIA_DEPENDENCIES = {"libnvidia-gpucomp"}
+# Renamed packages whose replacement lacks a working Obsoletes. negativo17's
+# cccl 13.3.5.0.6 renamed cuda-cccl-devel to cccl-devel, but put the Obsoletes
+# on the unbuilt main package, so the new cuda-devel cannot replace it.
+RENAMED = {"cuda-cccl-devel": "cccl-devel"}
+# Pulled in by the replacement stack, kept but never requested by name: they
+# differ between driver branches. From 620 nvidia-driver-common replaces
+# libnvidia-ml, libnvidia-cfg and libnvidia-gpucomp, and nvidia-driver
+# replaces nvidia-xconfig. Requesting an old name installs the old branch's
+# package, which conflicts with the new driver.
+NVIDIA_DEPENDENCIES = {"libnvidia-gpucomp", "libnvidia-ml", "libnvidia-cfg", "nvidia-driver-common", "nvidia-xconfig"}
 OLD_ROCM = {
     "comgr", "hip-devel", "hip-runtime-amd", "hipcc", "hsa-rocr", "hsa-rocr-devel",
     "hsakmt-roct-devel", "openmp-extras-runtime", "rocm-core", "rocm-device-libs",
@@ -119,6 +126,10 @@ def plan_migrations(installed: list[dict], *, product: str = "", nvidia_closed: 
         if old in specs:
             plan.remove.add(old)
             plan.install.update({f"{new}.x86_64", f"{new}.i686"})
+    for old, new in RENAMED.items():
+        if old in names:
+            plan.remove.add(old)
+            plan.install.add(new)
     if "ROG Ally" in product and "rogally-firmware" in names:
         plan.remove.add("rogally-firmware")
     if "Jupiter" in product or "Galileo" in product:

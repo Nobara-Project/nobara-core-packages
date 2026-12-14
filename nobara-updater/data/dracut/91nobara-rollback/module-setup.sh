@@ -12,6 +12,9 @@ install() {
         mkdir -p "$initdir$systemdsystemunitdir/$unit.d"
         printf '[Unit]\nRequires=nobara-lvm-rollback.service\nAfter=nobara-lvm-rollback.service\n' \
             >"$initdir$systemdsystemunitdir/$unit.d/nobara-rollback.conf"
+        # The updater runs dracut with umask 077; systemd warns about unreadable units
+        chmod 0755 "$initdir$systemdsystemunitdir/$unit.d"
+        chmod 0644 "$initdir$systemdsystemunitdir/$unit.d/nobara-rollback.conf"
     done
     inst_simple "$moddir/mark-recovery.sh" /sbin/nobara-mark-restored
     inst_simple "$moddir/nobara-mark-restored.service" "$systemdsystemunitdir/nobara-mark-restored.service"
@@ -20,4 +23,6 @@ install() {
     mkdir -p "$initdir$systemdsystemunitdir/initrd-switch-root.service.d"
     printf '[Unit]\nRequires=nobara-mark-restored.service\nAfter=nobara-mark-restored.service\n' \
         >"$initdir$systemdsystemunitdir/initrd-switch-root.service.d/nobara-rollback.conf"
+    chmod 0755 "$initdir$systemdsystemunitdir/initrd-switch-root.service.d"
+    chmod 0644 "$initdir$systemdsystemunitdir/initrd-switch-root.service.d/nobara-rollback.conf"
 }

@@ -349,6 +349,11 @@ The usual sequence is:
    target exists, the updated system gets a trial boot with recovery still
    available until confirmation.
 
+On a laptop, connect the charger first. Offline mode does not start
+installing on battery below 20%: it returns to the desktop with the update
+still prepared and a notification, and nothing is changed. Update again
+once charging.
+
 **The second restart is expected.** It starts the completed installation,
 including a new kernel when one was installed. You normally do not need to
 choose a boot entry manually. Keep the computer powered on while installation
@@ -443,6 +448,12 @@ rechecked and before system packages are changed**:
 The updater also prepares a temporary **previous system** boot entry with
 saved boot files. Recovery data remains available throughout installation,
 post-install validation, and the updated system's trial boot.
+
+On LVM it prepares two entries. **Nobara — restore previous system** merges
+the snapshot back into the root volume during startup: choose this one if you
+ever pick a rollback entry by hand. **Nobara — previous kernel** only starts
+the saved kernel on the current root volume; after a rollback it becomes the
+restored system's normal entry.
 
 ### After a successful updated boot
 

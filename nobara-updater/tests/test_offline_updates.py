@@ -30,6 +30,18 @@ def package(name, arch="x86_64", **fields):
     return dict(name=name, arch=arch, **fields)
 
 
+class EngineFilesTests(unittest.TestCase):
+    def test_staged_engine_includes_every_module_it_imports(self):
+        # The offline worker runs isolated from a copy of ENGINE_FILES; a module
+        # left out fails the finalize step and rolls the update back (#183).
+        import re
+        engine = set(backend.ENGINE_FILES)
+        for filename in sorted(engine):
+            text = (SOURCE / filename).read_text()
+            for module in re.findall(r"^\s*from (?:\.|nobara_updater\.)(\w+) import", text, re.M):
+                self.assertIn(f"{module}.py", engine, f"{filename} imports {module}")
+
+
 class MigrationTests(unittest.TestCase):
     def test_rpmfusion_repo_packages_do_not_trigger_fixups(self):
         installed = [package(f"rpmfusion-{family}-release{suffix}", "noarch")
@@ -77,6 +89,30 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("akmod-nvidia", result.remove)
         self.assertNotIn("libnvidia-gpucomp", result.remove)
         self.assertNotIn("libnvidia-gpucomp", result.install)
+
+    def test_nvidia_migration_does_not_request_merged_library_names(self):
+        # 620 merged these into nvidia-driver-common; asking for them by name
+        # selects the 595 packages and conflicts with the new driver (#701).
+        installed = [package("akmod-nvidia", epoch="3")] + [
+            package(name, arch, epoch="3") for name in ("libnvidia-ml", "libnvidia-cfg", "nvidia-driver-common")
+            for arch in ("x86_64", "i686")]
+        result = plan_migrations(installed)
+        merged = {"libnvidia-ml", "libnvidia-cfg", "nvidia-driver-common", "nvidia-xconfig"}
+        self.assertFalse({spec.rsplit(".", 1)[0] if spec.endswith((".i686", ".x86_64")) else spec
+                          for spec in result.install} & merged)
+        self.assertFalse(merged & result.remove)
+        self.assertIn("nvidia-driver-libs.i686", result.install)
+
+    def test_cuda_cccl_devel_is_replaced_by_cccl_devel(self):
+        result = plan_migrations([package("cuda-cccl-devel"), package("cuda-devel")])
+        self.assertIn("cuda-cccl-devel", result.remove)
+        self.assertIn("cccl-devel", result.install)
+        self.assertNotIn("cuda-devel", result.remove)
+
+    def test_cccl_devel_is_not_added_without_cuda_cccl_devel(self):
+        result = plan_migrations([package("cccl-devel"), package("cuda-devel")])
+        self.assertNotIn("cccl-devel", result.install)
+        self.assertFalse({"cccl-devel", "cuda-cccl-devel"} & result.remove)
 
     def test_migrations_leave_media_codec_packages_to_rpm_obsoletes(self):
         # Full-codec builds replace the -free and -freeworld packages through

@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from nobara_updater.update_report import dkms_notice, latest_report, upload_report
+from nobara_updater.update_report import dkms_notice, latest_report, postponed_notice, upload_report
 
 
 def notify(report: dict) -> bool:
@@ -53,6 +53,22 @@ def notify_dkms(notice: dict) -> None:
     if not result.returncode:
         cache.mkdir(parents=True, exist_ok=True)
         seen.write_text(notice["job"] + "\n")
+
+
+def notify_postponed(notice: dict) -> None:
+    """Once per postponement: offline mode returned without installing."""
+    cache = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "nobara-updater"
+    seen = cache / "postponed-notified"
+    key = f"{notice['job']} {notice.get('time', '')}"
+    if seen.exists() and seen.read_text().strip() == key:
+        return
+    result = subprocess.run([
+        "notify-send", "--app-name=Nobara System Update", "--icon=battery-caution", "--expire-time=0",
+        "System update postponed", notice["message"] + "\n\nNothing was changed. Connect the charger, then "
+        "update again in DNF App Center or run sudo nobara-sync reboot."], capture_output=True, text=True)
+    if not result.returncode:
+        cache.mkdir(parents=True, exist_ok=True)
+        seen.write_text(key + "\n")
 
 
 def show_report(report: dict | None) -> None:
@@ -195,6 +211,12 @@ def main():
     report = latest_report()
     if args.notify:
         if not report or not report.get("active"):
+            postponed = postponed_notice()
+            if postponed:
+                try:
+                    notify_postponed(postponed)
+                except OSError:
+                    pass
             notice = dkms_notice()
             if notice:
                 try:

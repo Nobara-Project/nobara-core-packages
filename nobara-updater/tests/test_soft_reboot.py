@@ -278,6 +278,19 @@ class ConsumeTrialTests(unittest.TestCase):
                 recovery.consume_trial({"created": True, "entry_id": "rec"})
 
 
+class PlymouthSoftRebootTests(unittest.TestCase):
+    def test_splash_units_are_reset_by_every_soft_reboot(self):
+        root = SOURCE.parent
+        dropin = (root / "data/nobara-plymouth-soft-reboot.conf").read_text()
+        self.assertIn("Conflicts=systemd-soft-reboot.service", dropin)
+        self.assertIn("Before=systemd-soft-reboot.service", dropin)
+        makefile = (root / "Makefile").read_text()
+        self.assertIn("PLYMOUTH_UNITS := plymouth-start.service plymouth-read-write.service", makefile)
+        self.assertIn("data/nobara-plymouth-soft-reboot.conf $(SYSTEMD_DIR)/$(unit).d/", makefile)
+        # The offline unit waits for the restarted splash before driving it
+        self.assertIn("plymouth-start.service", (root / "data/nobara-updater-offline.service").read_text())
+
+
 class OfflineUnitTests(unittest.TestCase):
     def test_offline_mode_always_ends_even_if_the_worker_fails(self):
         unit = (SOURCE.parent / "data/nobara-updater-offline.service").read_text()

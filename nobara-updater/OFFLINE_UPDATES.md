@@ -617,8 +617,19 @@ updates. Administrators can use `/etc/nobara-updater/offline.json`:
 `require_recovery: true` requires recovery and also forces offline installation. To require offline
 installation without requiring automatic recovery, set `live_updates: false`.
 Without installer/administrator settings, the defaults are `live_updates: true`,
-`require_recovery: false`, `require_offline_recovery: false`, and
-`soft_reboot: true`.
+`require_recovery: false`, `require_offline_recovery: false`,
+`soft_reboot: true`, and `min_battery_percent: 20`.
+
+`min_battery_percent` (0–100, 0 disables) protects laptops, especially
+layouts without automatic rollback. Offline mode checks
+`/sys/class/power_supply` before changing anything: when the system battery
+is discharging below the minimum and no charger is connected (charging, full
+or "not charging" counts as connected; peripheral batteries are ignored), it
+keeps the prepared update but removes the `/system-update` trigger, so a
+restart on battery cannot loop back into offline mode, saves `postponed` in
+the state, and soft-reboots back to the desktop, which shows a notification.
+Schedule the update again once charging. `nobara-sync reboot` schedules the
+update but refuses to restart while the battery is low.
 
 `soft_reboot: true` lets the updater enter and leave offline mode with
 `systemctl soft-reboot`, which restarts userspace on the running kernel. Entry
@@ -633,6 +644,13 @@ desktop fails before confirmation, a real restart boots the saved system. If
 a soft reboot is unavailable or refused, the updater restarts normally.
 Rollback and recovery restarts are always real restarts. `soft_reboot: false`
 always restarts normally.
+
+A soft reboot does not stop units without default dependencies, and
+`plymouth-start.service` and `plymouth-read-write.service` would stay active
+after plymouthd quit at the desktop, so the next boot transaction would not
+start the splash. The updater's drop-ins (`nobara-updater-soft-reboot.conf`)
+make both conflict with `systemd-soft-reboot.service`, so offline mode shows
+its progress screen and the return to the desktop shows the boot splash.
 
 Attempts must be 1–5. Deterministic policy/validation failures are not retried.
 Only preparation can retry. An interrupted or failed installation blocks a new

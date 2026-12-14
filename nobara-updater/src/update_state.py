@@ -239,6 +239,9 @@ def status_message(state: dict) -> str:
     if state.get("scheduling_error"):
         return state["scheduling_error"]
     status = state.get("status", "idle")
+    if status == "ready" and state.get("postponed"):
+        return (state["postponed"] + " The update was not installed. Connect the charger, then update again "
+                "in DNF App Center or run sudo nobara-sync reboot.")
     messages = {
         "idle": "Check for system updates.",
         "preparing": "Preparing and downloading the complete system update…",

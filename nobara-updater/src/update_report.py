@@ -646,6 +646,30 @@ def dkms_notice() -> dict | None:
         return None
 
 
+POSTPONED_NOTICE = "postponed.json"
+
+
+def publish_postponed_notice(job: str, message: str) -> None:
+    """Tell the desktop why offline mode returned without installing."""
+    REPORTS.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(REPORTS, 0o755)
+    atomic_json(REPORTS / POSTPONED_NOTICE, dict(job=valid_job(job), message=str(message), time=time.time()))
+    os.chmod(REPORTS / POSTPONED_NOTICE, 0o644)
+
+
+def clear_postponed_notice() -> None:
+    (REPORTS / POSTPONED_NOTICE).unlink(missing_ok=True)
+
+
+def postponed_notice() -> dict | None:
+    try:
+        notice = json.loads((REPORTS / POSTPONED_NOTICE).read_text())
+        valid_job(notice["job"])
+        return notice if isinstance(notice.get("message"), str) and notice["message"] else None
+    except (OSError, ValueError, KeyError, TypeError, UpdateError):
+        return None
+
+
 def resolve_notice() -> None:
     report = latest_report()
     if report and report.get("active"):

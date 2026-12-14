@@ -8,6 +8,7 @@ LIBEXEC_DIR := $(DESTDIR)/usr/libexec
 SYSTEMD_DIR := $(DESTDIR)/usr/lib/systemd/system
 DESKTOP_DIR := $(DESTDIR)/usr/share/applications
 OFFLINE_GUARDS := dnf-system-upgrade.service dnf-system-upgrade-cleanup.service dnf5-offline-transaction.service dnf5-offline-transaction-cleanup.service packagekit-offline-update.service
+PLYMOUTH_UNITS := plymouth-start.service plymouth-read-write.service
 
 .PHONY: all install symlinks clean
 
@@ -35,6 +36,7 @@ install:
 	ln -sf ../nobara-updater-offline.service $(SYSTEMD_DIR)/system-update.target.wants/nobara-updater-offline.service
 	ln -sf ../nobara-updater-confirm.service $(SYSTEMD_DIR)/multi-user.target.wants/nobara-updater-confirm.service
 	$(foreach unit,$(OFFLINE_GUARDS),install -D -m 644 data/nobara-offline-guard.conf $(SYSTEMD_DIR)/$(unit).d/nobara-updater.conf;)
+	$(foreach unit,$(PLYMOUTH_UNITS),install -D -m 644 data/nobara-plymouth-soft-reboot.conf $(SYSTEMD_DIR)/$(unit).d/nobara-updater-soft-reboot.conf;)
 
 	@echo "Installing license file to $(LICENSE_DIR)"
 	mkdir -p $(LICENSE_DIR)
