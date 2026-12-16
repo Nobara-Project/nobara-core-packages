@@ -347,7 +347,11 @@ The usual sequence is:
    running.
 6. Startup checks run before the update is marked complete. When a recovery
    target exists, the updated system gets a trial boot with recovery still
-   available until confirmation.
+   available until confirmation. On UEFI, that trial is read only from
+   `/boot/grub2/grub.cfg`. If `\EFI\fedora\grub.cfg` is a full menu left by
+   `grub2-mkconfig -o` on that path, the updater puts Fedora's chainload
+   stub back first and keeps the previous file as
+   `grub.cfg.nobara-updater.bak`. See `RECOVERY.md`.
 
 On a laptop, connect the charger first. Offline mode does not start
 installing on battery below 20%: it returns to the desktop with the update

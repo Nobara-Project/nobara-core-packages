@@ -946,7 +946,7 @@ def ensure_recovery_bootloader() -> None:
     The late fragment overrides ordinary saved/next_entry while an update is
     unconfirmed. Its one-shot trial is consumed by GRUB before loading Linux.
     """
-    from .update_boot import ensure_saved_default, atomic_text
+    from .update_boot import ensure_saved_default, atomic_text, ensure_efi_grub_stub
     ensure_saved_default()
     config = Path("/boot/grub2/grub.cfg")
     fragment = Path("/etc/grub.d/42_nobara_update")
@@ -967,3 +967,4 @@ def ensure_recovery_bootloader() -> None:
             atomic_text(config, text)
         finally:
             temporary.unlink(missing_ok=True)
+    ensure_efi_grub_stub(BOOT, Path("/boot/efi"))

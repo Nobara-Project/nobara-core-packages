@@ -357,6 +357,106 @@ def validate_running_entry(kernel: str, entry: str) -> None:
             subprocess.run(["lsinitrd", str(payload)], check=True, stdout=subprocess.DEVNULL)
 
 
+FALLBACK_MARKER = "# Nobara update fallback v1"
+EFI_VENDORS = ("fedora", "nobara")
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    try:
+        left_stat, right_stat = left.stat(), right.stat()
+    except OSError:
+        return False
+    return left_stat.st_dev == right_stat.st_dev and left_stat.st_ino == right_stat.st_ino
+
+
+def _chainload_stub(text: str) -> bool:
+    """A firmware grub.cfg that only hands off to the real menu."""
+    if "### BEGIN /etc/grub.d/" in text or re.search(r"(?m)^\s*blscfg(?:\s|$)", text):
+        return False
+    return "configfile $prefix/grub.cfg" in text and re.search(r"(?m)^\s*search\s", text) is not None
+
+
+def _generated_menu(text: str) -> bool:
+    return "### BEGIN /etc/grub.d/" in text and "### END /etc/grub.d/" in text
+
+
+def ensure_efi_grub_stub(boot: Path, efi: Path) -> None:
+    """Point a stale full EFI grub.cfg back at /boot/grub2/grub.cfg.
+
+    Firmware loads EFI/fedora/grub.cfg (or EFI/nobara/grub.cfg). Fedora's
+    file is a short stub from gen_grub_cfgstub. grub2-mkconfig aimed at that
+    path replaces the stub with a full menu, which never reads
+    /boot/grub2/grubenv, so an armed trial boot is ignored and recovery runs.
+    A file that is already a stub is left unchanged. A password-protected or
+    non-generated file is refused instead of rewritten.
+    """
+    real = boot / "grub2" / "grub.cfg"
+    if not efi.is_dir():
+        return
+    targets = [efi / "EFI" / vendor / "grub.cfg" for vendor in EFI_VENDORS]
+    targets = [path for path in targets if path.exists()]
+    if not targets:
+        return
+    stub = None
+    for path in targets:
+        if path.is_symlink() or not path.is_file():
+            raise UpdateError(f"The EFI GRUB configuration is not a regular file: {path}")
+        if _same_file(path, real):
+            raise UpdateError(f"The EFI GRUB configuration is the boot menu itself: {path}")
+        current = path.read_text()
+        if _chainload_stub(current):
+            continue
+        if "password_pbkdf2" in current or re.search(r"(?m)^\s*set\s+superusers=", current):
+            raise UpdateError(
+                f"{path} has a GRUB password. It was left unchanged. "
+                "Restore Fedora's chainload stub by hand before updating.")
+        if not _generated_menu(current):
+            raise UpdateError(
+                f"{path} is not Fedora's chainload stub or a grub2-mkconfig menu. It was left unchanged.")
+        if FALLBACK_MARKER in current:
+            continue
+        if not real.is_file():
+            raise UpdateError("The GRUB menu the EFI stub chainloads is missing.")
+        real_text = real.read_text()
+        if FALLBACK_MARKER not in real_text or not re.search(r"(?m)^\s*blscfg(?:\s|$)", real_text):
+            raise UpdateError("The GRUB menu on the boot filesystem is not ready to chainload.")
+        if stub is None:
+            uuid = output(["grub2-probe", "--target=fs_uuid", str(boot / "grub2")])
+            prefix = output(["grub2-mkrelpath", str(boot / "grub2")])
+            if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{4}-[0-9a-fA-F]{4}", uuid):
+                raise UpdateError("GRUB could not identify the filesystem that holds grub.cfg.")
+            if ".." in prefix or not re.fullmatch(r"/[A-Za-z0-9_./-]+", prefix):
+                raise UpdateError("GRUB reported an unexpected path to grub.cfg.")
+            stub = (
+                f"search --no-floppy --root-dev-only --fs-uuid --set=dev {uuid}\n"
+                f"set prefix=($dev){prefix}\n"
+                "export $prefix\n"
+                "configfile $prefix/grub.cfg\n"
+            )
+        backup = path.with_name("grub.cfg.nobara-updater.bak")
+        if not backup.exists():
+            fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, current.encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            if backup.read_text() != current:
+                raise UpdateError(f"Could not back up {path}.")
+        fd, name = tempfile.mkstemp(prefix=".nobara-grub-", suffix=".cfg", dir=path.parent)
+        os.close(fd)
+        temporary = Path(name)
+        try:
+            temporary.write_text(stub)
+            output(["grub2-script-check", str(temporary)])
+            atomic_text(path, stub)
+        finally:
+            temporary.unlink(missing_ok=True)
+        if path.read_text() != stub:
+            raise UpdateError(f"Could not replace {path} with the GRUB chainload stub.")
+        LOG.info("Replaced %s with the GRUB stub; previous config saved at %s", path, backup)
+
+
 def atomic_text(path: Path, text: str) -> None:
     path = path.resolve(strict=True)
     fd, temporary = tempfile.mkstemp(prefix=".nobara-", dir=path.parent)
