@@ -20,7 +20,7 @@ LOG = logging.getLogger("nobara-sync")
 RESULT_PREFIX = "NOBARA_UPDATE_RESULT "
 COMMANDS = {"cli", "prepare-update", "install-updates", "install-fixups",
             "repair", "check-updates", "check-repos", "update-status", "schedule-update",
-            "cancel-update", "reboot", "recovery-report", "retry-update", "retry-recovery", "confirm-update", "abandon-recovery", "clean-update-cache"}
+            "cancel-update", "after-update", "reboot", "recovery-report", "retry-update", "retry-recovery", "confirm-update", "abandon-recovery", "clean-update-cache"}
 
 
 def parse_args(argv=None):
@@ -48,6 +48,9 @@ def parse_args(argv=None):
         "reboot": "Restart now and install the prepared update.",
     }.items():
         commands.add_parser(name, help=help_text)
+    after = commands.add_parser("after-update", help="Choose what the prepared update does once it has finished or failed.")
+    after.add_argument("finish", choices=["restart", "shutdown"],
+                       help="restart (default), or shut down; the updated or recovered system starts at the next power-on.")
     status = commands.add_parser("update-status", help="Show saved update status.")
     status.add_argument("--json", action="store_true", help="Print one JSON object without log messages.")
     report = commands.add_parser("recovery-report", help="Read the last recovery report without administrator privileges.")
@@ -123,10 +126,24 @@ def run(command, *, user=None):
         raise UpdateError(f"{command[0]} exited with status {process.returncode}.")
 
 
+def remove_unused_flatpaks(scope, user=None):
+    """Remove runtimes and extensions no installed app uses any more.
+
+    Runtimes installed on purpose are pinned by Flatpak and kept. Failing to
+    clean up never fails the update itself.
+    """
+    try:
+        run(["flatpak", scope, "uninstall", "--unused", "--noninteractive", "-y"], user=user)
+    except (OSError, UpdateError) as error:
+        LOG.warning("Could not remove unused %s Flatpaks: %s", scope.lstrip("-"), error)
+
+
 def update_flatpaks(user):
     run(["flatpak", "--system", "update", "--noninteractive", "-y"])
+    remove_unused_flatpaks("--system")
     if user is not None:
         run(["flatpak", "--user", "update", "--noninteractive", "-y"], user=user)
+        remove_unused_flatpaks("--user", user)
     else:
         LOG.info("No invoking user was identified; only system Flatpaks were updated.")
 
@@ -158,6 +175,7 @@ def result_message(state):
                 reboot_required=bool(state.get("recovery_retry_ready")) or status in {"scheduled", "awaiting-boot"} or
                 (status == "ready" and state.get("execution", {}).get("mode") != "live"),
                 automatic_recovery=state.get("recovery", {}).get("available", False),
+                power_off=state.get("power_off") is True,
                 # Entering offline mode needs no boot loader or new kernel. A
                 # recovery retry or an installed update awaiting its boot does.
                 soft_reboot=status == "scheduled" and not state.get("recovery_retry_ready") and soft_reboot_allowed())
@@ -195,6 +213,15 @@ def dispatch(args):
             raise UpdateError("Offline scheduling and reboot commands are not available inside an installer target.")
         action = {"schedule-update": "schedule", "cancel-update": "cancel", "reboot": "reboot"}[args.command]
         return worker_action(action, LOG)
+    if args.command == "after-update":
+        if in_installer_root():
+            raise UpdateError("This choice is only available on an installed system.")
+        if not worker_action("after-" + args.finish, LOG):
+            return False
+        state = read_status()
+        LOG.info("%s", status_message(state))
+        print(RESULT_PREFIX + json.dumps(result_message(state)), flush=True)
+        return True
     if in_installer_root():
         if getattr(args, "packages", None):
             raise UpdateError("Selected updates are unavailable in the installer target; use a complete update.")

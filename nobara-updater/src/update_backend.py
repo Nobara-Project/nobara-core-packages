@@ -15,18 +15,19 @@ from pathlib import Path
 
 from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
 from .update_power import low_battery
+from .update_autologin import prepare_soft_return
 from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
 from .update_report import (arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice,
                             publish_postponed_notice, clear_postponed_notice)
 from .update_origins import annotate_failure
 from .update_progress import OfflineProgress, PackageProgress
-from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, UpdateError, atomic_json, file_digest,
+from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, RecoveryUnusableError, UpdateError, atomic_json, file_digest,
                            in_installer_root, os_release, package_selection, read_state, rpm_fingerprint, status_message, update_lock,
                            verify_files, write_state)
 
 LOG = logging.getLogger(__name__)
 SPLASH = OfflineProgress()
-ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py", "update_power.py")
+ENGINE_FILES = ("update_state.py", "update_migrations.py", "update_plan.py", "update_policy.py", "update_boot.py", "update_recovery.py", "update_lvm.py", "update_btrfs.py", "update_backend.py", "update_report.py", "update_origins.py", "update_health.py", "update_repositories.py", "update_progress.py", "update_retention.py", "update_power.py", "update_autologin.py")
 # nobara-repos is early too: its scriptlet restores the user's kernel family and
 # NVIDIA branch, which the main plan must resolve against. A wrongly enabled
 # branch can make the main transaction fail, so it could never arrive there.
@@ -130,6 +131,7 @@ def battery_message(percent: int) -> str:
 
 
 KEPT_DOWNLOAD_DAYS = 14
+POWER_OFF = Path("/run/nobara-updater-poweroff")
 
 
 def prune_payloads(root: Path, keep_job: str = "", *, keep_downloads: bool = False) -> None:
@@ -464,6 +466,39 @@ def restart_system(*, soft: bool, block: bool = True) -> None:
     run(["systemctl", *options, "reboot"])
 
 
+def set_power_off(enabled: bool, root: Path = STATE_DIR) -> None:
+    """Choose whether this update shuts the computer down instead of restarting.
+
+    Saved with the prepared update, so every new update starts with it off.
+    """
+    with update_lock(root):
+        state = read_state(root)
+        if (state.get("started") or state.get("installer") or state.get("status") not in {"ready", "scheduled"}
+                or state.get("execution", {}).get("mode") == "live"):
+            raise UpdateError("There is no prepared update waiting for a restart.")
+        write_state(root, state, state["status"], power_off=enabled)
+    LOG.info("The computer will %s after the update.", "shut down" if enabled else "restart")
+
+
+def power_off_requested() -> bool:
+    """Whether this offline boot ends with a shutdown.
+
+    execute() creates the marker in /run, so only the boot that installs the
+    update can shut down. A later startup failure, which uses the same
+    recovery path, restarts as usual.
+    """
+    return POWER_OFF.exists()
+
+
+def power_off() -> bool:
+    """Shut down at the end of offline mode; False if the caller must restart."""
+    LOG.info("Shutting down after the update, as requested.")
+    if subprocess.run(["systemctl", "--no-block", "poweroff"]).returncode == 0:
+        return True
+    LOG.warning("Could not shut down; restarting normally.")
+    return False
+
+
 def check_offline_service() -> None:
     """Refuse a restart promise if the boot target cannot run our service."""
     for unit, property_name, expected in (
@@ -539,7 +574,8 @@ def retry_failed(root: Path = STATE_DIR) -> None:
         if state.get("status") not in {"failed", "interrupted"} or not state.get("started"):
             raise UpdateError("There is no failed installation awaiting repair. Run nobara-sync cli normally.")
         if state.get("recovery", {}).get("created"):
-            raise UpdateError("Recover the previous system first: run sudo nobara-sync retry-recovery, then restart when requested. After recovery, repair it and run nobara-sync cli.")
+            raise UpdateError("Recover the previous system first: run sudo nobara-sync retry-recovery, then restart when requested. After recovery, repair it and run nobara-sync cli. "
+                              "If the saved recovery cannot be used, run sudo nobara-sync abandon-recovery instead to check and keep the running system.")
         if TRIGGER.exists() or TRIGGER.is_symlink():
             raise UpdateError("An offline update trigger is still present. Do not retry while an update is scheduled.")
         check_installed_system()
@@ -589,6 +625,10 @@ def retry_recovery(root: Path = STATE_DIR) -> None:
                 publish_failure(state)
             except Exception:
                 LOG.exception("Could not refresh the recovery failure report.")
+            if isinstance(error, RecoveryUnusableError):
+                raise UpdateError(f"Cannot retry recovery: {error} It cannot be booted. To keep the running system instead, "
+                                  "run sudo nobara-sync abandon-recovery; it checks the installed packages and rebuilds "
+                                  "the boot files first.") from error
             raise UpdateError(f"Cannot safely retry recovery: {error}. Preserve the saved recovery and share nobara-sync recovery-report with support.") from error
         write_state(root, state, "interrupted", recovery_blocked=True, recovery_retry_ready=True,
                     recovery_retry_boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip())
@@ -726,9 +766,17 @@ def abandon_recovery(root: Path = STATE_DIR) -> None:
             raise UpdateError("This is the recovery system. Let its restore finish instead.")
         job = job_directory(state, root)
         capture_boot_diagnostics(state, "abandon-recovery-before")
+        unusable = None
         try:
             verify_files(job, state["files"])
-            validate_saved_recovery(state["recovery"], state["job"])
+            try:
+                validate_saved_recovery(state["recovery"], state["job"])
+            except RecoveryUnusableError as error:
+                # The running root was identified; only the copy is damaged
+                # (for example left incomplete when the disk filled up). That
+                # is the case this command exists for. Cleanup retires it.
+                unusable = str(error)
+                LOG.warning("%s Keeping the running system instead.", unusable)
             environment = grub_environment()
             if environment.get("nobara_fallback") not in {None, "", state["recovery"]["entry_id"]}:
                 raise UpdateError("Another update's recovery is armed.")
@@ -757,7 +805,8 @@ def abandon_recovery(root: Path = STATE_DIR) -> None:
             raise UpdateError(f"Cannot safely abandon recovery: {error}") from error
         selection = {"kernel": kernel, "entry": entry, "loader": "grub"}
         write_state(root, state, "complete", recovery_blocked=False, recovery_retry_ready=False,
-                    abandoned_recovery=True, boot_selection=selection, normal_boot_entry=entry, trial_entry=entry)
+                    abandoned_recovery=True, boot_selection=selection, normal_boot_entry=entry, trial_entry=entry,
+                    **({"unusable_recovery": unusable} if unusable else {}))
         capture_boot_diagnostics(state, "abandon-recovery-after")
         Path("/etc/nobara/newinstall").unlink(missing_ok=True)
         LOG.info("Kept the running system and rebuilt its boot files. Run nobara-sync cli to finish updating it.")
@@ -811,6 +860,11 @@ def execute(root: Path = STATE_DIR) -> None:
             raise UpdateError("An installer transaction cannot be replayed by the boot service.")
         if state.get("status") not in {"ready", "scheduled"}:
             raise UpdateError("Unexpected offline update state; refusing to replay an interrupted installation.")
+        # First, so that every later failure also honors the choice
+        if state.get("power_off") is True:
+            POWER_OFF.touch(mode=0o600)
+        else:
+            POWER_OFF.unlink(missing_ok=True)
         percent = low_battery(policy()["min_battery_percent"])
         if percent is not None:
             # Nothing has changed. Keep the prepared update, but unscheduled:
@@ -1188,7 +1242,14 @@ def leave_offline_mode(root: Path = STATE_DIR) -> None:
         state = read_state(root)
         # Postponed before installing (low battery): nothing changed
         postponed = state.get("status") == "ready" and bool(state.get("postponed")) and not state.get("started")
-        soft = state.get("status") == "awaiting-boot" and state.get("restart") == "soft"
+        shutdown = power_off_requested()
+        # A shutdown leaves the trial boot armed: GRUB starts the updated
+        # system at the next power-on, as after a normal restart.
+        soft = not shutdown and state.get("status") == "awaiting-boot" and state.get("restart") == "soft"
+        if soft and not prepare_soft_return():
+            # Automatic login only happens after a real restart. The trial
+            # boot is still armed, so GRUB starts the updated system.
+            soft = False
         if soft:
             try:
                 consume_trial(state.get("recovery", {}))
@@ -1201,6 +1262,8 @@ def leave_offline_mode(root: Path = STATE_DIR) -> None:
                 rearm_trial(state)
     if postponed:
         return_unchanged(root)
+        return
+    if shutdown and power_off():
         return
     if soft:
         LOG.info("Returning to the updated system with a soft reboot.")
@@ -1293,14 +1356,16 @@ def finalize(root: Path = STATE_DIR, *, installer: bool = False, live: bool = Fa
             if not live and not installer:
                 reasons = real_reboot_reasons(state)
                 write_state(root, state, status, restart="reboot" if reasons else "soft", restart_reasons=reasons)
-                LOG.info("Leaving offline mode with %s.", "a restart: " + "; ".join(reasons) if reasons
+                LOG.info("Leaving offline mode with %s.", "a shutdown, as requested" if power_off_requested()
+                         else "a restart: " + "; ".join(reasons) if reasons
                          else "a soft reboot: the running kernel and its modules are unchanged")
             if live:
                 LOG.info("Application installation and validation finished.")
             elif installer:
                 LOG.info("Target installation validated. Returning to the installer.")
             else:
-                announce("Installation and boot-file validation finished. Restarting…", percent=100)
+                announce("Installation and boot-file validation finished. "
+                         + ("Shutting down…" if power_off_requested() else "Restarting…"), percent=100)
             if isinstance(switched, dict) and "plymouth-nobara" in switched:
                 # Last step: boot images now hold the theme. Never switch this
                 # system again, even if somebody selects BGRT later on purpose.
@@ -1358,6 +1423,10 @@ def stop_recovery_loop(root: Path, state: dict) -> bool:
     return True
 
 
+class NoRollbackError(UpdateError):
+    """Installation failed without a snapshot; only a normal start is left to try."""
+
+
 NO_ROLLBACK_FAILURE = (
     "The update did not finish, and this system has no automatic rollback. The update will not "
     "run again: restart to start the system normally. Enter the root password and run systemctl "
@@ -1396,6 +1465,12 @@ def return_unchanged(root: Path = STATE_DIR) -> None:
     No rollback or GRUB change is involved, so a soft reboot is safe; the
     desktop reports the saved failure.
     """
+    if power_off_requested():
+        LOG.warning("The update stopped before changing the system.")
+        if power_off():
+            return
+        run(["systemctl", "--no-block", "reboot"])
+        return
     LOG.warning("The update stopped before changing the system; returning to the desktop.")
     try:
         run(["systemctl", "unmask", "--runtime", "ctrl-alt-del.target", "packagekit.service"])
@@ -1403,7 +1478,8 @@ def return_unchanged(root: Path = STATE_DIR) -> None:
     except Exception:
         LOG.warning("Could not clear offline mode; restarting normally.", exc_info=True)
     else:
-        if policy()["soft_reboot"] and subprocess.run(["systemctl", "--no-block", "soft-reboot"]).returncode == 0:
+        if (policy()["soft_reboot"] and prepare_soft_return()
+                and subprocess.run(["systemctl", "--no-block", "soft-reboot"]).returncode == 0):
             return
     run(["systemctl", "--no-block", "reboot"])
 
@@ -1426,7 +1502,8 @@ def recover_locked(root: Path) -> bool:
         recovery = state.get("recovery", {})
         if recovery.get("created"):
             SPLASH.recovery()
-            announce("The update failed. Restarting into the previous system.")
+            announce("The update failed. Shutting down; the previous system starts when the computer is turned on."
+                     if power_off_requested() else "The update failed. Restarting into the previous system.")
             write_state(root, state, "recovering")
             select_recovery(recovery)
             return True
@@ -1435,7 +1512,7 @@ def recover_locked(root: Path) -> bool:
             # execute() removed the trigger before installing, and confirm_boot
             # lets a failed update without rollback start normally. A restart
             # is all most of these failures need; recovery media is the last resort.
-            raise UpdateError(NO_ROLLBACK_FAILURE)
+            raise NoRollbackError(NO_ROLLBACK_FAILURE)
 
 
 def maintain_btrfs_root(root: Path, state: dict) -> bool:

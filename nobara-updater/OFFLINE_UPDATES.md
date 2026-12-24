@@ -365,6 +365,7 @@ initramfs files. A failed repair keeps the update in the failure/recovery flow.
 | `nobara-sync update-status --json` | Read persistent state as JSON |
 | `nobara-sync schedule-update` | Schedule an already prepared job |
 | `nobara-sync reboot` | Schedule and restart immediately |
+| `nobara-sync after-update shutdown` | Shut down instead of restarting when the prepared update has finished or failed (`restart` undoes it) |
 | `nobara-sync cancel-update` | Cancel a job before installation begins |
 
 `install-updates` is the legacy alias including Flatpaks.
@@ -651,6 +652,35 @@ after plymouthd quit at the desktop, so the next boot transaction would not
 start the splash. The updater's drop-ins (`nobara-updater-soft-reboot.conf`)
 make both conflict with `systemd-soft-reboot.service`, so offline mode shows
 its progress screen and the return to the desktop shows the boot splash.
+
+Login managers log in automatically only once per boot, and a soft reboot
+keeps the boot. Before a soft return, the worker removes greetd's runfiles in
+`/run` (tessel-login runs greetd), so its `initial_session` runs again.
+plasma-login-manager logs in automatically only while systemd's
+`SoftRebootsCount` is 0, unless `Relogin` is set. When it is configured to log
+in automatically and `Relogin` is off, the worker writes
+`/etc/plasmalogin.conf.d/zz-nobara-updater-autologin.conf` with
+`Relogin=true`. `nobara-updater-autologin.service` removes the file once a
+user session has started on a seat, or after two minutes. If
+`/etc/plasmalogin.conf` sets `Relogin=false` itself, a drop-in cannot override
+it, so the update restarts normally instead. GDM logs in automatically after a
+soft reboot without help.
+
+`nobara-sync after-update shutdown`, or the switch next to **Reboot** in DNF
+App Center, saves `power_off` with the prepared update; it is off for every
+new update. `execute` then creates `/run/nobara-updater-poweroff`, and every
+way out of offline mode powers off instead of restarting:
+
+- after a successful installation the trial boot stays armed, so GRUB starts
+  the updated system at the next power-on and startup is confirmed as usual;
+- after a failed installation recovery is selected first, so the next power-on
+  starts the saved system;
+- without a recovery snapshot, or when nothing was installed, the next
+  power-on starts the system normally and the desktop reports the failure.
+
+Because the marker is in `/run`, a startup failure at that next power-on still
+restarts into recovery by itself. If neither recovery selection nor its saved
+fallback works, the computer stays at the emergency shell.
 
 Attempts must be 1–5. Deterministic policy/validation failures are not retried.
 Only preparation can retry. An interrupted or failed installation blocks a new

@@ -15,7 +15,7 @@ import shlex
 import shutil
 import subprocess
 
-from .update_state import UpdateError
+from .update_state import RecoveryUnusableError, UpdateError
 
 RESERVE_TAG = "nobara.rollback.reserve"
 SNAPSHOT_TAG = "nobara.rollback.snapshot"
@@ -93,11 +93,17 @@ def validate_saved_snapshot(layout, job, current):
         raise UpdateError("The running root is not the saved LVM snapshot's original volume, or a merge is pending.")
     snapshots = [row for row in owned_snapshots(rows, origin)
                  if row["lv_name"] == "nobara_rollback_" + job]
-    if (layout.get("snapshot") != "nobara_rollback_" + job or len(snapshots) != 1
-            or not layout.get("snapshot_uuid") or snapshots[0]["lv_uuid"] != layout["snapshot_uuid"]):
-        raise UpdateError("The saved LVM rollback snapshot is missing or has changed identity.")
+    if layout.get("snapshot") != "nobara_rollback_" + job or not layout.get("snapshot_uuid"):
+        raise UpdateError("The saved LVM rollback snapshot is not recorded for this update.")
+    if not snapshots:
+        raise RecoveryUnusableError("The saved LVM rollback snapshot is missing.")
+    if len(snapshots) != 1 or snapshots[0]["lv_uuid"] != layout["snapshot_uuid"]:
+        raise UpdateError("The saved LVM rollback snapshot has changed identity.")
     snapshot = snapshots[0]
     attributes = snapshot["lv_attr"]
+    if attributes[:1] == "S":
+        # A merge into the running root is pending; never set it aside.
+        raise UpdateError("The LVM rollback snapshot is merging into the root volume.")
     try:
         usage = Decimal(snapshot["data_percent"])
         usable = usage.is_finite() and 0 <= usage < 100
@@ -110,7 +116,7 @@ def validate_saved_snapshot(layout, job, current):
     if (len(attributes) != 10 or attributes[0] != "s" or attributes[4] not in {"a", "-"}
             or attributes[6] != "s" or attributes[8:] != "--"
             or snapshot["segtype"] not in {"linear", "snapshot"} or not usable):
-        raise UpdateError("The LVM rollback snapshot is full, invalid, merging, or its health cannot be verified.")
+        raise RecoveryUnusableError("The LVM rollback snapshot is full, invalid, or its health cannot be verified.")
     owner = BOOT / "nobara-updater" / job / "owner.json"
     if owner.is_symlink() or json.loads(owner.read_text()) != dict(owner="nobara-updater", job=job, backend="lvm"):
         raise UpdateError("Cannot verify ownership of the saved LVM recovery archive.")

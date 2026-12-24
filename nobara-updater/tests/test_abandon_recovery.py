@@ -58,6 +58,28 @@ class AbandonRecoveryTests(RetryFixture):
         boot.validate_running_entry.assert_called_once_with(KERNEL, "normal")
         backend.cleanup_confirmed_update.assert_called_once()
 
+    def test_incomplete_snapshot_still_keeps_the_checked_running_system(self):
+        # A snapshot left without its marker when the disk filled up cannot
+        # be booted, which is what abandoning recovery is for.
+        recovery.validate_saved_recovery.side_effect = state.RecoveryUnusableError(
+            "The saved recovery snapshot is incomplete: its recovery marker is missing.")
+        backend.abandon_recovery(self.state_root)
+        saved = state.read_state(self.state_root)
+        self.assertEqual(saved["status"], "complete")
+        self.assertIn("marker is missing", saved["unusable_recovery"])
+        backend.check_installed_system.assert_called_once()
+        backend.validate_boot.assert_called_once()
+        backend.confirm_trial.assert_called_once_with("normal")
+        backend.cleanup_confirmed_update.assert_called_once()
+
+    def test_incomplete_snapshot_does_not_skip_running_system_checks(self):
+        recovery.validate_saved_recovery.side_effect = state.RecoveryUnusableError("incomplete")
+        backend.check_installed_system.side_effect = state.UpdateError("rpmdb broken")
+        with self.assertRaisesRegex(state.UpdateError, "rpmdb broken"):
+            backend.abandon_recovery(self.state_root)
+        self.assertEqual((self.state_root / "state.json").read_text(), self.original)
+        backend.confirm_trial.assert_not_called()
+
     def test_each_failed_check_keeps_block_and_recovery_armed(self):
         checks = (backend.verify_files, recovery.validate_saved_recovery, backend.check_installed_system,
                   backend.validate_boot, boot.validate_running_entry, backend.confirm_trial)

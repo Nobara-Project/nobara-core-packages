@@ -29,6 +29,14 @@ class UpdateError(RuntimeError):
     pass
 
 
+class RecoveryUnusableError(UpdateError):
+    """The saved rollback copy itself is missing or damaged.
+
+    The running system and its identity checked out; only the copy cannot be
+    booted, so keeping the running system remains a safe choice.
+    """
+
+
 class BootSpaceError(UpdateError):
     """/boot cannot hold this update; names the inbound packages and the shortfall."""
 
@@ -247,7 +255,8 @@ def status_message(state: dict) -> str:
         "preparing": "Preparing and downloading the complete system update…",
         "ready": ("Application updates are ready to install now." if state.get("execution", {}).get("mode") == "live"
                   else "System update is prepared. Run nobara-sync cli to schedule installation."),
-        "scheduled": "System update will install on the next restart.",
+        "scheduled": "System update will install on the next restart."
+                     + (" The computer shuts down when it has finished." if state.get("power_off") is True else ""),
         "installing": "Installing the prepared system update. Please keep the computer powered on.",
         "validating": "Checking the updated system and preparing its boot files…",
         "awaiting-boot": "Installation finished. Restart to verify the updated system.",

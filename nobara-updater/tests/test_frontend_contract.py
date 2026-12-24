@@ -266,14 +266,20 @@ class FrontendContractTests(unittest.TestCase):
 class FrontendRebootTests(unittest.TestCase):
     def setUp(self):
         self.ns = functions_from_file("ui.py", {"_can_reboot", "_on_reboot_clicked", "_request_restart", "_reboot_finished",
-                                               "_reboot_failed", "_refresh_queue_page"}, "MainWindow")
+                                               "_reboot_failed", "_refresh_queue_page", "_latest_system_update",
+                                               "_can_choose_power_off", "_refresh_power_off_switch",
+                                               "_on_power_off_state_set", "_power_off_saved"}, "MainWindow")
         self.gio = types.SimpleNamespace(Subprocess=Mock(), SubprocessFlags=types.SimpleNamespace(STDOUT_PIPE=1, STDERR_PIPE=2))
         self.ns.update(Gio=self.gio, GLib=types.SimpleNamespace(Error=RuntimeError), _=lambda text: text)
         self.item = types.SimpleNamespace(action="system-update", status="done", update_result={"reboot_required": True})
         self.window = types.SimpleNamespace(queue_items=[self.item], queue_worker_running=False,
                                             _reboot_in_progress=False, reboot_button=Mock(),
+                                            _power_off_pending=False, _power_off_syncing=False,
+                                            power_off_switch=Mock(), update_banner=Mock(), backend=Mock(),
                                             _show_info_popup=Mock(), _show_toast=Mock())
-        for name in ("_can_reboot", "_on_reboot_clicked", "_request_restart", "_reboot_finished", "_reboot_failed", "_refresh_queue_page"):
+        for name in ("_can_reboot", "_on_reboot_clicked", "_request_restart", "_reboot_finished", "_reboot_failed", "_refresh_queue_page",
+                     "_latest_system_update", "_can_choose_power_off", "_refresh_power_off_switch",
+                     "_on_power_off_state_set", "_power_off_saved"):
             setattr(self.window, name, types.MethodType(self.ns[name], self.window))
 
     def test_only_successful_explicit_reboot_result_enables_idle_button(self):
@@ -338,6 +344,45 @@ class FrontendRebootTests(unittest.TestCase):
         process.communicate_utf8_finish.side_effect = None
         process.get_successful.return_value = ok
         self.window._reboot_finished(process, Mock(), soft)
+
+    def test_shutdown_switch_is_off_and_only_offered_for_a_scheduled_update(self):
+        for result, offered, active in (
+                ({"reboot_required": True, "status": "scheduled", "power_off": False}, True, False),
+                ({"reboot_required": True, "status": "scheduled", "power_off": True}, True, True),
+                ({"reboot_required": True, "status": "scheduled"}, False, False),  # older nobara-updater
+                ({"reboot_required": True, "status": "awaiting-boot", "power_off": True}, False, False)):
+            with self.subTest(result=result):
+                self.item.update_result = result
+                self.window._refresh_queue_page()
+                self.window.power_off_switch.set_sensitive.assert_called_with(offered)
+                self.window.power_off_switch.set_state.assert_called_with(active)
+
+    def test_shutdown_choice_is_saved_before_a_restart_is_possible(self):
+        self.item.update_result = {"reboot_required": True, "status": "scheduled", "power_off": False}
+        self.ns["threading"] = types.SimpleNamespace(
+            Thread=lambda target, daemon: types.SimpleNamespace(start=target))
+        self.ns["GLib"].idle_add = Mock()
+        for ok in (False, True):
+            with self.subTest(ok=ok):
+                self.window.backend.set_update_power_off.return_value = (ok, "message")
+                self.assertTrue(self.window._on_power_off_state_set(self.window.power_off_switch, True))
+                self.window.backend.set_update_power_off.assert_called_with(True)
+                self.assertFalse(self.window._can_reboot())
+                callback, *arguments = self.ns["GLib"].idle_add.call_args.args
+                callback(*arguments)
+                self.assertTrue(self.window._can_reboot())
+                self.assertIs(self.item.update_result["power_off"], ok)
+                self.window.power_off_switch.set_state.assert_called_with(ok)
+
+    def test_shutdown_choice_needs_a_confirming_result(self):
+        api = functions_from_file("ui.py", set(), "MainWindow")["update_output"]
+        good = "NOBARA_UPDATE_RESULT " + json.dumps(dict(message="Saved.", power_off=True))
+        for code, output, expected in ((0, good, (True, "Saved.")), (1, "No prepared update.", (False, "No prepared update.")),
+                                       (0, good.replace("true", "false"), (False, "Saved."))):
+            with self.subTest(output=output), patch.object(
+                    api.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output + "\n", "")) as run:
+                self.assertEqual(api.set_power_off(True), expected)
+                self.assertEqual(run.call_args.args[0], ["nobara-sync", "after-update", "shutdown"])
 
     def test_soft_reboot_is_used_when_the_updater_allows_it(self):
         self.item.update_result = {"reboot_required": True, "soft_reboot": True}

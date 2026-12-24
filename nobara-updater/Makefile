@@ -19,7 +19,7 @@ install:
 	mkdir -p $(TARGET_DIR)
 	install -m 644 src/dnf.py $(TARGET_DIR)/dnf.py
 	install -m 644 src/update_*.py $(TARGET_DIR)/
-	mkdir -p $(LIBEXEC_DIR) $(SYSTEMD_DIR)/system-update.target.wants $(SYSTEMD_DIR)/multi-user.target.wants
+	mkdir -p $(LIBEXEC_DIR) $(SYSTEMD_DIR)/system-update.target.wants $(SYSTEMD_DIR)/multi-user.target.wants $(SYSTEMD_DIR)/graphical.target.wants
 	install -m 755 src/update_worker.py $(LIBEXEC_DIR)/nobara-update-worker
 	install -m 755 data/nobara-update-reboot $(LIBEXEC_DIR)/nobara-update-reboot
 	install -m 755 src/update_notice.py $(LIBEXEC_DIR)/nobara-update-notice
@@ -35,6 +35,7 @@ install:
 	install -m 644 data/nobara-updater-*.service $(SYSTEMD_DIR)/
 	ln -sf ../nobara-updater-offline.service $(SYSTEMD_DIR)/system-update.target.wants/nobara-updater-offline.service
 	ln -sf ../nobara-updater-confirm.service $(SYSTEMD_DIR)/multi-user.target.wants/nobara-updater-confirm.service
+	ln -sf ../nobara-updater-autologin.service $(SYSTEMD_DIR)/graphical.target.wants/nobara-updater-autologin.service
 	$(foreach unit,$(OFFLINE_GUARDS),install -D -m 644 data/nobara-offline-guard.conf $(SYSTEMD_DIR)/$(unit).d/nobara-updater.conf;)
 	$(foreach unit,$(PLYMOUTH_UNITS),install -D -m 644 data/nobara-plymouth-soft-reboot.conf $(SYSTEMD_DIR)/$(unit).d/nobara-updater-soft-reboot.conf;)
 
@@ -68,5 +69,6 @@ clean:
 	rm -rf $(DESTDIR)/usr/lib/dracut/modules.d/91nobara-rollback
 	rm -f $(SYSTEMD_DIR)/system-update.target.wants/nobara-updater-offline.service
 	rm -f $(SYSTEMD_DIR)/multi-user.target.wants/nobara-updater-confirm.service
+	rm -f $(SYSTEMD_DIR)/graphical.target.wants/nobara-updater-autologin.service
 	$(foreach unit,$(OFFLINE_GUARDS),rm -f $(SYSTEMD_DIR)/$(unit).d/nobara-updater.conf;)
 	rm -rf $(SHARE_DIR)

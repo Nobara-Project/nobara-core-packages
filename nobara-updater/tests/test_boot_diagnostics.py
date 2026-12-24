@@ -93,6 +93,13 @@ class BootDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("subvol=recovered", (self.archive / "recovery-retry-before-boot.log").read_text())
         reports.capture_boot_diagnostics(self.state, "confirmation-retry-before")
         self.assertNotIn("subvol=recovered", (self.archive / "confirmation-retry-before-boot.log").read_text())
+        # abandon-recovery's evidence is collected too (it was once refused).
+        reports.capture_boot_diagnostics(self.state, "abandon-recovery-before")
+        reports.capture_boot_diagnostics(self.state, "abandon-recovery-after", note="Abandoning recovery refused")
+        self.assertIn("Abandoning recovery refused", (self.archive / "abandon-recovery-after-boot.log").read_text())
+        before = (self.archive / "abandon-recovery-before-boot.log").read_text()
+        reports.capture_boot_diagnostics(self.state, "abandon-recovery-before")
+        self.assertEqual((self.archive / "abandon-recovery-before-boot.log").read_text(), before)
         self.assertEqual((self.archive / "failure-boot.log").stat().st_mode & 0o777, 0o600)
         with tarfile.open(result["bundle"]) as archive:
             self.assertEqual(archive.extractfile("update.log").read().decode(), text)

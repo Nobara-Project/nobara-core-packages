@@ -159,7 +159,7 @@ elif command == 'grub2-editenv':
     elif action == 'list':
         print('\\n'.join(k + '=' + v for k, v in environment.items()))
 elif command == 'systemctl':
-    assert sys.argv[1:] == ['--no-block', 'reboot']
+    assert sys.argv[1:] in (['--no-block', 'reboot'], ['--no-block', 'poweroff'])
     assert (Path(os.environ['NB_TEST_BOOT']) / 'nobara-updater' / os.environ['NB_TEST_JOB'] / 'reboot-attempted').is_dir()
 else:
     raise AssertionError(command)
@@ -175,7 +175,8 @@ path.write_text(json.dumps(environment))
         state.atomic_json(self.boot / "nobara-updater/recovery-armed", dict(entry=ENTRY))
 
     def guard(self):
-        return subprocess.run(["bash", str(SOURCE.parent / "data/nobara-update-reboot"), str(self.boot)],
+        return subprocess.run(["bash", str(SOURCE.parent / "data/nobara-update-reboot"), str(self.boot),
+                               str(self.root / "poweroff")],
                               text=True, capture_output=True, env=self.environment)
 
     def reboot_calls(self):
@@ -191,6 +192,14 @@ path.write_text(json.dumps(environment))
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("Stopping repeated restarts", second.stderr)
         self.assertEqual(len(self.reboot_calls()), 1)
+
+    def test_requested_shutdown_selects_recovery_first_and_does_not_restart(self):
+        (self.root / "poweroff").touch()
+        result = self.guard()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.envfile.read_text()), dict(saved_entry=ENTRY, nobara_fallback=ENTRY))
+        self.assertTrue((self.archive / "reboot-attempted").is_dir())
+        self.assertEqual(self.reboot_calls(), [["systemctl", "--no-block", "poweroff"]])
 
     def test_unarmed_or_missing_saved_entry_cannot_restart(self):
         (self.boot / "nobara-updater/recovery-armed").unlink()

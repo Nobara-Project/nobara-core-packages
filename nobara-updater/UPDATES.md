@@ -354,6 +354,13 @@ installing on battery below 20%: it returns to the desktop with the update
 still prepared and a notification, and nothing is changed. Update again
 once charging.
 
+To leave the computer unattended, turn on **Shut down after updating** next
+to **Reboot** in DNF App Center before restarting, or run
+`sudo nobara-sync after-update shutdown`. The computer then shuts down instead
+of restarting in step 5, whether the update succeeded or failed. The next time
+you turn it on, it starts the updated system, or the previous one if the
+update failed. The choice applies to this update only; it is off by default.
+
 **The second restart is expected.** It starts the completed installation,
 including a new kernel when one was installed. You normally do not need to
 choose a boot entry manually. Keep the computer powered on while installation

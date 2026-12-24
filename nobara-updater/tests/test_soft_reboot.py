@@ -88,6 +88,7 @@ class LeaveOfflineModeTests(unittest.TestCase):
         patch.object(backend, "run", side_effect=lambda command: self.commands.append(command)).start()
         self.consume = patch.object(backend, "consume_trial").start()
         self.trial = patch.object(backend, "trial_boot").start()
+        patch.object(backend, "prepare_soft_return", return_value=True).start()
         self.marker = self.root / "offline-marker"
         self.marker.touch()
         patch.object(backend, "Path", side_effect=lambda value: self.marker if value == "/run/nobara-updater-offline"
@@ -160,6 +161,7 @@ class UnchangedFailureTests(unittest.TestCase):
                      else Path(value)).start()
         patch.object(backend, "TRIGGER", self.root / "no-trigger").start()
         self.select = patch.object(backend, "select_recovery").start()
+        patch.object(backend, "prepare_soft_return", return_value=True).start()
         write_state(self.root, dict(job=JOB, recovery={"created": False}), "failed",
                     error="Installed packages changed after preparation. Prepare the update again.")
 
@@ -295,7 +297,8 @@ class OfflineUnitTests(unittest.TestCase):
     def test_offline_mode_always_ends_even_if_the_worker_fails(self):
         unit = (SOURCE.parent / "data/nobara-updater-offline.service").read_text()
         self.assertIn("ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || "
-                      "exec /usr/bin/systemctl --no-block reboot'", unit)
+                      "{ [ ! -e /run/nobara-updater-poweroff ] || exec /usr/bin/systemctl --no-block poweroff; "
+                      "exec /usr/bin/systemctl --no-block reboot; }'", unit)
         self.assertNotIn("ExecStartPost=/usr/bin/systemctl --no-block reboot", unit)
 
 

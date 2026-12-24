@@ -228,6 +228,27 @@ class CliTests(unittest.TestCase):
                 action_client.assert_not_called()
                 self.assertEqual(json.loads(output.getvalue().removeprefix(cli.RESULT_PREFIX))["status"], "installer-complete")
 
+    def test_flatpak_update_removes_unused_runtimes_for_system_and_user(self):
+        user = types.SimpleNamespace(pw_name="person")
+        with patch.object(cli, "run") as run:
+            cli.update_flatpaks(user)
+        self.assertEqual([c.args[0] for c in run.call_args_list], [
+            ["flatpak", "--system", "update", "--noninteractive", "-y"],
+            ["flatpak", "--system", "uninstall", "--unused", "--noninteractive", "-y"],
+            ["flatpak", "--user", "update", "--noninteractive", "-y"],
+            ["flatpak", "--user", "uninstall", "--unused", "--noninteractive", "-y"]])
+        self.assertEqual([c.kwargs.get("user") for c in run.call_args_list], [None, None, user, user])
+
+    def test_failed_flatpak_cleanup_does_not_fail_the_update(self):
+        def fail_cleanup(command, **kwargs):
+            if "uninstall" in command:
+                raise cli.UpdateError("flatpak exited with status 1.")
+        with patch.object(cli, "run", side_effect=fail_cleanup) as run, \
+             self.assertLogs(cli.LOG, level="WARNING") as logs:
+            cli.update_flatpaks(None)
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(any("Could not remove unused system Flatpaks" in line for line in logs.output))
+
     def test_installer_cannot_request_a_reboot_or_user_flatpaks(self):
         with patch.object(cli, "in_installer_root", return_value=True), \
              patch.object(cli, "run") as run, patch.object(cli, "worker_action") as worker:

@@ -1,9 +1,11 @@
 #!/bin/bash
 # One automatic recovery restart per job. /boot survives root rollback.
-# The optional boot directory is used by isolated tests; the service uses /boot.
+# The optional boot directory and shutdown marker are used by isolated tests;
+# the service uses /boot and /run.
 set -euo pipefail
 umask 077
 boot=${1:-/boot}
+poweroff=${2:-/run/nobara-updater-poweroff}
 armed="$boot/nobara-updater/recovery-armed"
 [[ -f "$armed" && ! -L "$armed" ]] || exit 0
 entry=$(sed -nE 's/^[[:space:]]*"entry":[[:space:]]*"(nobara-recovery-[a-f0-9]{32})"[[:space:]]*,?[[:space:]]*$/\1/p' "$armed")
@@ -54,5 +56,9 @@ if ! mkdir -- "$attempt"; then
     exit 1
 fi
 sync -f "$boot"
+if [[ -e "$poweroff" ]]; then
+    echo 'Shutting down; the saved Nobara recovery system starts at the next power-on.'
+    systemctl --no-block poweroff && exit 0
+fi
 echo 'Restarting once into the saved Nobara recovery system.'
 systemctl --no-block reboot

@@ -365,7 +365,8 @@ def capture_boot_diagnostics(state: dict, phase: str, *, note: str | None = None
         return
     try:
         if phase not in {"failure", "confirm", "recover", "current", "recovery-retry-before", "recovery-retry-after",
-                         "confirmation-retry-before", "confirmation-retry-after"}:
+                         "confirmation-retry-before", "confirmation-retry-after",
+                         "abandon-recovery-before", "abandon-recovery-after"}:
             raise ValueError("Invalid boot diagnostic phase")
         directory = report_directory(state)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)

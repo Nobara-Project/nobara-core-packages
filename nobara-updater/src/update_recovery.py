@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from .update_state import BootSpaceError, UpdateError, atomic_json
+from .update_state import BootSpaceError, RecoveryUnusableError, UpdateError, atomic_json
 from .update_boot import write_boot_file
 
 SHARED_CONTAINER_PATHS = {"var/lib/machines", "var/lib/portables"}
@@ -500,22 +500,36 @@ def validate_saved_recovery(recovery: dict, job: str) -> None:
                  snapshot, snapshot / "etc", marker]
         if any(path.is_symlink() for path in paths):
             raise UpdateError("The saved recovery snapshot contains a symlink in its identity paths.")
-        owner = json.loads((parent / "owner.json").read_text())
-        # Updaters before origin.json (October 2026) left only the owner
-        # record and the snapshot's marker, which also names the original
-        # root. A present record must still match.
-        expected = dict(version=1, job=job, uuid=recovery["uuid"], fsroot=recovery["fsroot"])
-        origin = json.loads((parent / "origin.json").read_text()) if (parent / "origin.json").exists() else expected
-        saved_marker = json.loads(marker.read_text())
+        # From here on the running root has been identified; any problem is
+        # with the saved copy alone (for example a snapshot left incomplete
+        # when the disk filled up), which abandon-recovery may set aside.
+        for path, what in ((parent / "owner.json", "ownership record"), (snapshot, "root snapshot"),
+                           (marker, "recovery marker")):
+            if not path.exists():
+                raise RecoveryUnusableError(f"The saved recovery snapshot is incomplete: its {what} is missing "
+                                            f"(/{path.relative_to(top)}).")
+        try:
+            owner = json.loads((parent / "owner.json").read_text())
+            # Updaters before origin.json (October 2026) left only the owner
+            # record and the snapshot's marker, which also names the original
+            # root. A present record must still match.
+            expected = dict(version=1, job=job, uuid=recovery["uuid"], fsroot=recovery["fsroot"])
+            origin = json.loads((parent / "origin.json").read_text()) if (parent / "origin.json").exists() else expected
+            saved_marker = json.loads(marker.read_text())
+        except (OSError, ValueError) as error:
+            raise RecoveryUnusableError(f"The saved recovery snapshot's records cannot be read: {error}") from error
         if (owner != dict(owner="nobara-updater", job=job)
                 or origin != expected
                 or saved_marker != dict(job=job, original_subvolume=recovery["fsroot"])):
-            raise UpdateError("The saved recovery snapshot identity or marker does not match this update.")
+            raise RecoveryUnusableError("The saved recovery snapshot identity or marker does not match this update.")
         # An ordinary directory at this path is not a bootable snapshot.
-        subprocess.run(["btrfs", "subvolume", "show", str(snapshot)], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            subprocess.run(["btrfs", "subvolume", "show", str(snapshot)], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            raise RecoveryUnusableError("The saved recovery root is not a Btrfs snapshot.") from error
         if output(["btrfs", "property", "get", "-ts", str(snapshot), "ro"]) != "ro=false":
-            raise UpdateError("The saved recovery root is not writable.")
+            raise RecoveryUnusableError("The saved recovery root is not writable.")
     finally:
         if mounted:
             subprocess.run(["umount", str(top)], check=True)

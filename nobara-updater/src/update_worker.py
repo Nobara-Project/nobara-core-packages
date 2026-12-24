@@ -23,7 +23,7 @@ LEGACY_ACTIONS = {"prepare-codecs": "prepare", "installer-codecs": "installer-up
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["prepare", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "restart", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-finalize", *LEGACY_ACTIONS])
+    parser.add_argument("action", choices=["prepare", "refresh-pending", "schedule", "reboot", "cancel", "retry", "retry-recovery", "confirm-update", "abandon-recovery", "clean-cache", "execute", "finalize", "execute-live", "live-finalize", "recover", "confirm", "confirm-stopped", "offline-stopped", "restart", "status", "foreign-trigger", "own-trigger", "installer-update", "installer-finalize", "autologin-restore", "after-shutdown", "after-restart", *LEGACY_ACTIONS])
     parser.add_argument("--early-upgrade-complete", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--request", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -49,6 +49,10 @@ def main():
                         handlers=[logging.StreamHandler(), RotatingFileHandler(STATE_DIR / "update.log", maxBytes=10 * 1024**2, backupCount=3)])
     if args.action == "status":
         print(json.dumps(read_status()))
+        return 0
+    if args.action == "autologin-restore":
+        from nobara_updater.update_autologin import restore_autologin
+        restore_autologin()
         return 0
     if args.action == "restart":
         # Offline mode must always end: any failure here falls back to a
@@ -119,6 +123,8 @@ def main():
                 backend.run(["systemctl", "--no-block", "start", "nobara-updater-fallback-reboot.service"])
         elif args.action in {"schedule", "reboot"}:
             backend.schedule(reboot=args.action == "reboot")
+        elif args.action in {"after-shutdown", "after-restart"}:
+            backend.set_power_off(args.action == "after-shutdown")
         else:
             {"prepare": backend.prepare, "cancel": backend.cancel, "retry": backend.retry_failed,
              "retry-recovery": backend.retry_recovery, "confirm-update": backend.confirm_update,
@@ -156,6 +162,10 @@ def main():
             state = read_state()
             write_state(STATE_DIR, state, "failed", error=str(error))
         print(str(error), file=sys.stderr)
+        if args.action == "recover" and isinstance(error, backend.NoRollbackError) and backend.power_off_requested():
+            # The failure is recorded and the next start is a normal one. Do
+            # not wait at the emergency shell that a failed unit would open.
+            return 0 if backend.power_off() else 1
         if args.action == "confirm" and not state.get("recovery", {}).get("created"):
             # There is no recovery system to select. Preserve FAILED and its
             # report, but let an otherwise bootable desktop show the notice.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove the temporary automatic login setting after a Nobara update
+After=display-manager.service
+ConditionPathExists=/etc/plasmalogin.conf.d/zz-nobara-updater-autologin.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nobara-update-worker autologin-restore
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=graphical.target

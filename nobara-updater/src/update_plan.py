@@ -963,6 +963,9 @@ def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[st
         footprints = []
         incoming = []
         incoming_footprints = []
+        # Installed names that an incoming package replaces under another name
+        # through Obsoletes, e.g. identity-kde by identity-basic.
+        replaced_by = {}
         for item in transaction.get_transaction_packages():
             package = item.get_package()
             action = replay_action(item)
@@ -971,11 +974,14 @@ def prepare_transaction(job: Path, *, allow_live: bool = True, packages: list[st
             if action in {"Install", "Upgrade", "Downgrade", "Reinstall"}:
                 incoming.append(package)
                 incoming_footprints.append(footprints[-1])
+                for old in item.get_replaces():
+                    if old.get_name() != package.get_name():
+                        replaced_by[old.get_name()] = package.get_version()
         validate_removals(records, migrations.remove)
         if changes_kernel(records) or preserved_kernels:
             check_selection_support()
         if release != current:
-            replacement_versions = {p.get_name(): p.get_version() for p in incoming}
+            replacement_versions = replaced_by | {p.get_name(): p.get_version() for p in incoming}
             for installed in inventory:
                 name = installed["name"]
                 if name == "nobara-release-common" or name.startswith("nobara-release-identity-"):

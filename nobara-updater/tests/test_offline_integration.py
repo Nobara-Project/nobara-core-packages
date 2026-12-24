@@ -270,6 +270,33 @@ cp {shlex.quote(str(source))} %{{buildroot}}{payload}
         self.assertEqual(result["execution"]["mode"], "offline")
         self.assertTrue(any("requires a complete system update" in line for line in logs.output))
 
+    def test_release_upgrade_accepts_identity_replaced_by_obsoletes(self):
+        # Nobara 44-8 folded the edition identities into identity-basic. A 43
+        # KDE system's identity-kde is replaced through Obsoletes, not by a
+        # package of the same name (rpm-sources#694).
+        private = Path(self.case.name) / "identity-repo"
+        shutil.copytree(self.repo, private)
+        self.repo = private
+        self.install_health_fixture("nobara-release-identity-kde", "43", origin="fixture")
+        shutil.copy2(self.build_rpm("nobara-release-identity-basic", "44", headers=(
+            "Obsoletes: nobara-release-identity-kde < 44\n"
+            "Provides: nobara-release-identity-kde = 44-1")), private)
+        subprocess.run(["createrepo_c", str(private)], check=True, capture_output=True)
+        self.current_release = "43"
+        result = self.prepare()
+        changed = {(p["name"], p["action"]) for p in result["packages"]}
+        self.assertIn(("nobara-release-identity-basic", "Install"), changed)
+
+    def test_release_upgrade_still_rejects_identity_left_behind(self):
+        private = Path(self.case.name) / "stale-identity-repo"
+        shutil.copytree(self.repo, private)
+        self.repo = private
+        self.install_health_fixture("nobara-release-identity-kde", "43", origin="fixture")
+        subprocess.run(["createrepo_c", str(private)], check=True, capture_output=True)
+        self.current_release = "43"
+        with self.assertRaisesRegex(UpdateError, "nobara-release-identity-kde is not ready for Nobara 44"):
+            self.prepare()
+
     def test_real_download_callbacks_and_replay_emit_package_identity(self):
         from nobara_updater import update_progress as progress
         events = []

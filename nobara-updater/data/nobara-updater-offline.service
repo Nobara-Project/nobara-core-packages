@@ -20,8 +20,9 @@ ExecCondition=/usr/libexec/nobara-update-worker own-trigger
 ExecStartPre=-/usr/bin/systemctl mask --runtime --now ctrl-alt-del.target packagekit.service
 ExecStart=/usr/libexec/nobara-update-worker execute
 # Soft reboot back to the updated system when its kernel and modules are the
-# ones running, else restart. A normal restart if the worker cannot decide.
-ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || exec /usr/bin/systemctl --no-block reboot'
+# ones running, else restart. Shut down instead if that was chosen for this
+# update. If the worker cannot decide, shut down or restart normally.
+ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || { [ ! -e /run/nobara-updater-poweroff ] || exec /usr/bin/systemctl --no-block poweroff; exec /usr/bin/systemctl --no-block reboot; }'
 ExecStopPost=-/usr/libexec/nobara-update-worker offline-stopped
 TimeoutStartSec=infinity
 TimeoutStopSec=infinity

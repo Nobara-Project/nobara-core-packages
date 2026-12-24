@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -75,6 +76,14 @@ class RetryTests(RetryFixture):
         self.assertEqual(self.entry.read_text(), self.saved)
         recovery.subprocess.run.assert_not_called()
         backend.publish_failure.assert_called_once()
+
+    def test_unusable_snapshot_points_to_abandon_recovery(self):
+        before = (self.state_root / "state.json").read_text()
+        recovery.validate_saved_recovery.side_effect = state.RecoveryUnusableError("Its recovery marker is missing.")
+        with self.assertRaisesRegex(state.UpdateError, "marker is missing.*abandon-recovery"):
+            backend.retry_recovery(self.state_root)
+        self.assertEqual((self.state_root / "state.json").read_text(), before)
+        recovery.subprocess.run.assert_not_called()
 
     def test_bad_archived_initramfs_never_selects_grub(self):
         recovery.subprocess.run.side_effect = subprocess.CalledProcessError(1, "lsinitrd")
@@ -201,12 +210,35 @@ class SnapshotValidationTests(RecoveryFixture):
                     recovery.validate_saved_recovery(self.layout, JOB)
                 self.assertEqual(recovery.subprocess.run.call_args.args[0], ["umount", str(self.top)])
 
+    def test_incomplete_snapshot_is_unusable_but_a_different_root_is_not(self):
+        # Disk full while creating the copy: no marker, or no snapshot at all.
+        self.marker.unlink()
+        with self.assertRaisesRegex(state.RecoveryUnusableError, "recovery marker is missing"):
+            recovery.validate_saved_recovery(self.layout, JOB)
+        self.assertEqual(recovery.subprocess.run.call_args.args[0], ["umount", str(self.top)])
+        shutil.rmtree(self.snapshot)
+        with self.assertRaisesRegex(state.RecoveryUnusableError, "root snapshot is missing"):
+            recovery.validate_saved_recovery(self.layout, JOB)
+        self.marker.parent.mkdir(parents=True)
+        self.marker.write_text("{")
+        with self.assertRaises(state.RecoveryUnusableError):
+            recovery.validate_saved_recovery(self.layout, JOB)
+        # Running from another root must never be treated as a damaged copy.
+        with patch.dict(self.mount, fsroot="/@other"), self.assertRaises(state.UpdateError) as caught:
+            recovery.validate_saved_recovery(self.layout, JOB)
+        self.assertNotIsInstance(caught.exception, state.RecoveryUnusableError)
+        self.marker.unlink()
+        self.marker.symlink_to(self.parent / "owner.json")
+        with self.assertRaises(state.UpdateError) as caught:
+            recovery.validate_saved_recovery(self.layout, JOB)
+        self.assertNotIsInstance(caught.exception, state.RecoveryUnusableError)
+
     def test_regular_directory_cannot_substitute_for_snapshot(self):
         def command(args, **kwargs):
             if args[:3] == ["btrfs", "subvolume", "show"]:
                 raise subprocess.CalledProcessError(1, args)
         recovery.subprocess.run.side_effect = command
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(state.RecoveryUnusableError):
             recovery.validate_saved_recovery(self.layout, JOB)
         self.assertEqual(recovery.subprocess.run.call_args.args[0], ["umount", str(self.top)])
 
@@ -264,6 +296,24 @@ class LvmRetryValidationTests(RecoveryFixture):
                 lvm.validate_saved_snapshot(self.layout, JOB, self.current)
         with patch.object(lvm, "inventory", return_value=[self.origin]), self.assertRaises(state.UpdateError):
             lvm.validate_saved_snapshot(self.layout, JOB, self.current)
+
+    def test_only_missing_or_full_snapshots_may_be_set_aside(self):
+        with patch.object(lvm, "inventory", return_value=[self.origin]), \
+             self.assertRaises(state.RecoveryUnusableError):
+            lvm.validate_saved_snapshot(self.layout, JOB, self.current)
+        for fields in (dict(data_percent="100.0"), dict(lv_attr="swi-I-s---")):
+            with self.subTest(fields=fields), patch.dict(self.snapshot, fields), \
+                 self.assertRaises(state.RecoveryUnusableError):
+                lvm.validate_saved_snapshot(self.layout, JOB, self.current)
+        # A pending merge, a replaced snapshot or another root are not.
+        for fields in (dict(lv_attr="Swi-a-s---"), dict(lv_uuid="different-id")):
+            with self.subTest(fields=fields), patch.dict(self.snapshot, fields), \
+                 self.assertRaises(state.UpdateError) as caught:
+                lvm.validate_saved_snapshot(self.layout, JOB, self.current)
+            self.assertNotIsInstance(caught.exception, state.RecoveryUnusableError)
+        with patch.dict(self.origin, lv_attr="Owi-a-s---"), self.assertRaises(state.UpdateError) as caught:
+            lvm.validate_saved_snapshot(self.layout, JOB, self.current)
+        self.assertNotIsInstance(caught.exception, state.RecoveryUnusableError)
 
 
 if __name__ == "__main__":
