@@ -20,6 +20,9 @@ screen.y = -1;
 screen.width = -1;
 screen.height = -1;
 
+# Use one display consistently for theme geometry.
+DISPLAY_INDEX = 0;
+
 glow.sprite = Sprite ();
 eye.sprite = Sprite ();
 letters.sprite = Sprite ();
@@ -88,10 +91,10 @@ fun load_pictures ()
 
 fun layout ()
   {
-    global.screen.x = Window.GetX ();
-    global.screen.y = Window.GetY ();
-    global.screen.width = Window.GetWidth ();
-    global.screen.height = Window.GetHeight ();
+    global.screen.x = Window.GetX (DISPLAY_INDEX);
+    global.screen.y = Window.GetY (DISPLAY_INDEX);
+    global.screen.width = Window.GetWidth (DISPLAY_INDEX);
+    global.screen.height = Window.GetHeight (DISPLAY_INDEX);
     new_scale = 1;
     if (screen.height >= 1700)
       new_scale = 2;
@@ -119,10 +122,10 @@ fun layout ()
 
 fun screen_changed ()
   {
-    if (Window.GetWidth () <= 0 || Window.GetHeight () <= 0)
+    if (Window.GetWidth (DISPLAY_INDEX) <= 0 || Window.GetHeight (DISPLAY_INDEX) <= 0)
       return 0;
-    return Window.GetX () != screen.x || Window.GetY () != screen.y
-        || Window.GetWidth () != screen.width || Window.GetHeight () != screen.height;
+    return Window.GetX (DISPLAY_INDEX) != screen.x || Window.GetY (DISPLAY_INDEX) != screen.y
+        || Window.GetWidth (DISPLAY_INDEX) != screen.width || Window.GetHeight (DISPLAY_INDEX) != screen.height;
   }
 
 # The eye opens only when the machine boots. At shutdown and reboot it is
@@ -400,7 +403,7 @@ fun center_text (sprite, image, height_part, layer)
   {
     sprite.SetImage (image);
     sprite.SetPosition (center_x - image.GetWidth () / 2,
-                        Window.GetY () + Window.GetHeight () * height_part - image.GetHeight () / 2, layer);
+                        Window.GetY (DISPLAY_INDEX) + Window.GetHeight (DISPLAY_INDEX) * height_part - image.GetHeight () / 2, layer);
     sprite.SetOpacity (1);
   }
 
@@ -505,7 +508,7 @@ fun dialog_place ()
         for (index = 0; dialog.bullet[index]; index++)
           dialog.bullet[index].sprite.SetImage (dialog.bullet_image);
       }
-    middle = Window.GetY () + Window.GetHeight () * 0.78;
+    middle = Window.GetY (DISPLAY_INDEX) + Window.GetHeight (DISPLAY_INDEX) * 0.78;
     global.dialog.lock.x = center_x - (dialog.lock.image.GetWidth () + dialog.entry.image.GetWidth ()) / 2;
     global.dialog.lock.y = middle - dialog.lock.image.GetHeight () / 2;
     dialog.lock.sprite.SetPosition (dialog.lock.x, dialog.lock.y, 10001);
