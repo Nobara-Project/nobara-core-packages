@@ -954,11 +954,16 @@ def confirm_trial(entry: str) -> None:
     os.sync()
 
 
-def ensure_recovery_bootloader() -> None:
+def ensure_recovery_bootloader(*, strict_efi: bool = False) -> None:
     """Use private GRUB variables that kernel-install cannot overwrite.
 
     The late fragment overrides ordinary saved/next_entry while an update is
     unconfirmed. Its one-shot trial is consumed by GRUB before loading Linux.
+
+    strict_efi is for preparation: an EFI grub.cfg that cannot be put back to
+    the chainload stub stops the update before anything is scheduled. Offline,
+    while installing, arming the trial or selecting recovery, that check must
+    never stop the update or recovery, so it only warns.
     """
     from .update_boot import ensure_saved_default, atomic_text, ensure_efi_grub_stub
     ensure_saved_default()
@@ -981,4 +986,10 @@ def ensure_recovery_bootloader() -> None:
             atomic_text(config, text)
         finally:
             temporary.unlink(missing_ok=True)
-    ensure_efi_grub_stub(BOOT, Path("/boot/efi"))
+    try:
+        ensure_efi_grub_stub(BOOT, Path("/boot/efi"))
+    except Exception as error:
+        if strict_efi:
+            raise
+        LOG.warning("Could not check the EFI GRUB configuration: %s If firmware loads a full menu from the EFI "
+                    "partition, it does not see the trial boot and the saved system starts instead.", error)

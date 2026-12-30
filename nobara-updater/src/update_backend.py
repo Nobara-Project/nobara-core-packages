@@ -16,7 +16,7 @@ from pathlib import Path
 from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, abandoned_kernel_versions, retire_unreachable_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
 from .update_power import low_battery
 from .update_autologin import prepare_soft_return
-from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
+from .update_recovery import create_recovery, ensure_recovery_bootloader, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
 from .update_report import (arm_report, publish_recovery, publish_failure, resolve_notice, publish_dkms_notice,
                             publish_postponed_notice, clear_postponed_notice)
 from .update_origins import annotate_failure
@@ -288,6 +288,10 @@ def recovery_requirements(settings: dict, boot_space: dict, inbound) -> dict:
                           "See /usr/share/nobara-updater/RECOVERY.md.")
     if recovery["available"]:
         check_recovery_space(recovery, boot_space, incoming=inbound)
+        # The trial boot and fallback only work if firmware reaches
+        # /boot/grub2/grub.cfg. Repair a stale full EFI menu now, or explain
+        # why not, instead of finding out offline (rpm-sources#704).
+        ensure_recovery_bootloader(strict_efi=True)
     return recovery
 
 def prepare(root: Path = STATE_DIR, *, installer: bool = False, packages: list[str] | None = None) -> None:

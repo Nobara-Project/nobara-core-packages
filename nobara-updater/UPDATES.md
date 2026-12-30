@@ -350,7 +350,7 @@ The usual sequence is:
    available until confirmation. On UEFI, that trial is read only from
    `/boot/grub2/grub.cfg`. If `\EFI\fedora\grub.cfg` is a full menu left by
    `grub2-mkconfig -o` on that path, the updater puts Fedora's chainload
-   stub back first and keeps the previous file as
+   stub back while preparing the update and keeps the previous file as
    `grub.cfg.nobara-updater.bak`. See `RECOVERY.md`.
 
 On a laptop, connect the charger first. Offline mode does not start

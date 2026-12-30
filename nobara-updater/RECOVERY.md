@@ -163,12 +163,15 @@ full menu. Firmware then never reads the trial, `saved_entry` stays on the
 recovery kernel, and a finished upgrade rolls back. The same applies to
 `EFI/nobara/grub.cfg` when that file exists.
 
-When the updater arms a trial boot it repairs this, and only this. A file
-that is already a chainload stub is left byte for byte. A generated menu
-with no GRUB password is copied to `grub.cfg.nobara-updater.bak` beside it
-and replaced with the stub `gen_grub_cfgstub` would write, including
-`--root-dev-only`. A password (`password_pbkdf2` or `superusers`) is
-refused and left in place. The updater does not run `grub2-mkconfig` against
+The updater repairs this, and only this, while it prepares an update with
+automatic recovery. A file that is already a chainload stub is left byte for
+byte. A generated menu with no GRUB password is copied to
+`grub.cfg.nobara-updater.bak` beside it and replaced with the stub
+`gen_grub_cfgstub` would write, including `--root-dev-only`. A password
+(`password_pbkdf2` or `superusers`) or a file that is neither is refused and
+left in place, and preparation stops with that message before anything is
+scheduled. Offline, while installing or recovering, the same check only logs
+a warning: it never stops an update or a recovery. The updater does not run `grub2-mkconfig` against
 the EFI path, and it does not replace `shimx64.efi` or `grubx64.efi`.
 
 The log line is:

@@ -413,8 +413,8 @@ def ensure_efi_grub_stub(boot: Path, efi: Path) -> None:
         if not _generated_menu(current):
             raise UpdateError(
                 f"{path} is not Fedora's chainload stub or a grub2-mkconfig menu. It was left unchanged.")
-        if FALLBACK_MARKER in current:
-            continue
+        # Even a menu with the fallback fragment loads the grubenv beside it
+        # on the EFI partition, never /boot/grub2/grubenv: replace it too.
         if not real.is_file():
             raise UpdateError("The GRUB menu the EFI stub chainloads is missing.")
         real_text = real.read_text()

@@ -285,6 +285,7 @@ class WorkflowTests(unittest.TestCase):
                           require_offline_recovery=False, prepare_attempts=1, live_updates=True)), \
              patch.object(backend, "replay") as replay, \
              patch.object(backend, "probe_recovery", return_value=dict(available=True)), \
+             patch.object(backend, "ensure_recovery_bootloader"), \
              patch.object(backend, "check_snapshot_swapfiles", side_effect=UpdateError("Blocked swapfile /swapfile")):
             with self.assertRaisesRegex(UpdateError, "Blocked swapfile /swapfile"):
                 backend.prepare(self.root)

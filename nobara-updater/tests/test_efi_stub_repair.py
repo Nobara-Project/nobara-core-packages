@@ -6,14 +6,14 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 if "nobara_updater" not in sys.modules:
     package = types.ModuleType("nobara_updater")
     package.__path__ = [str(SOURCE)]
     sys.modules["nobara_updater"] = package
-from nobara_updater import update_boot as boot
+from nobara_updater import update_backend as backend, update_boot as boot, update_recovery as recovery
 from nobara_updater.update_state import UpdateError
 
 UUID = "11111111-2222-3333-4444-555555555555"
@@ -121,6 +121,47 @@ class EfiStubRepairTests(unittest.TestCase):
             boot.ensure_efi_grub_stub(self.boot, self.efi)
         self.assertEqual(path.read_text(), MENU)
         self.assertFalse(path.with_name("grub.cfg.nobara-updater.bak").exists())
+
+    def test_full_menu_with_the_fallback_fragment_is_replaced_too(self):
+        # It still loads the grubenv beside it on the EFI partition.
+        fedora = self.vendor("fedora", MENU + "# Nobara update fallback v1\n")
+        boot.ensure_efi_grub_stub(self.boot, self.efi)
+        self.assertEqual(fedora.read_text(), STUB)
+
+
+class EfiStubCallerTests(unittest.TestCase):
+    """Refusals stop preparation; offline they never stop an update or recovery."""
+    def setUp(self):
+        self.addCleanup(patch.stopall)
+        patch.object(boot, "ensure_saved_default").start()
+        menu = Mock()
+        menu.read_text.return_value = "# Nobara update fallback v1\n"
+        fragment = Mock()
+        fragment.is_file.return_value = True
+        paths = {"/boot/grub2/grub.cfg": menu, "/etc/grub.d/42_nobara_update": fragment}
+        patch.object(recovery, "Path", side_effect=lambda value: paths.get(str(value), Path(value))).start()
+        self.repair = patch.object(boot, "ensure_efi_grub_stub",
+                                   side_effect=UpdateError("grub.cfg has a GRUB password.")).start()
+
+    def test_offline_callers_only_warn(self):
+        with self.assertLogs(recovery.LOG, "WARNING") as logs:
+            recovery.ensure_recovery_bootloader()
+        self.assertIn("GRUB password", logs.output[0])
+
+    def test_preparation_refuses(self):
+        with self.assertRaisesRegex(UpdateError, "GRUB password"):
+            recovery.ensure_recovery_bootloader(strict_efi=True)
+
+    def test_preparation_checks_it_only_when_recovery_is_available(self):
+        settings = dict(require_recovery=False, require_offline_recovery=False)
+        with patch.object(backend, "check_snapshot_swapfiles"), patch.object(backend, "check_recovery_space"), \
+             patch.object(backend, "ensure_recovery_bootloader") as ensure:
+            with patch.object(backend, "probe_recovery", return_value=dict(available=False, reason="none")):
+                backend.recovery_requirements(settings, {}, [])
+            ensure.assert_not_called()
+            with patch.object(backend, "probe_recovery", return_value=dict(available=True)):
+                backend.recovery_requirements(settings, {}, [])
+            ensure.assert_called_once_with(strict_efi=True)
 
 
 if __name__ == "__main__":

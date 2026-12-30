@@ -101,6 +101,7 @@ class PreparationOrderTests(unittest.TestCase):
                                                           prepare_attempts=1, live_updates=True)).start()
         self.replay = patch.object(backend, "replay").start()
         patch.object(backend, "probe_recovery", return_value=dict(available=True)).start()
+        patch.object(backend, "ensure_recovery_bootloader").start()
 
     def test_swapfile_blocks_before_anything_is_downloaded(self):
         downloaded = []
