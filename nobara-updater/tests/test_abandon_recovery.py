@@ -72,6 +72,19 @@ class AbandonRecoveryTests(RetryFixture):
         backend.confirm_trial.assert_called_once_with("normal")
         backend.cleanup_confirmed_update.assert_called_once()
 
+    def test_missing_job_files_and_snapshot_still_keep_the_checked_system(self):
+        # nobara-core-packages#181: the job's engine files and the snapshot
+        # (with its owner.json) were both gone, and every command refused.
+        backend.verify_files.side_effect = state.UpdateError(
+            "Prepared update file is missing or changed: engine/nobara_updater/__init__.py")
+        recovery.validate_saved_recovery.side_effect = state.RecoveryUnusableError(
+            "The saved recovery snapshot is incomplete: its ownership record is missing.")
+        backend.abandon_recovery(self.state_root)
+        self.assertEqual(state.read_state(self.state_root)["status"], "complete")
+        backend.check_installed_system.assert_called_once()
+        backend.validate_boot.assert_called_once()
+        backend.confirm_trial.assert_called_once_with("normal")
+
     def test_incomplete_snapshot_does_not_skip_running_system_checks(self):
         recovery.validate_saved_recovery.side_effect = state.RecoveryUnusableError("incomplete")
         backend.check_installed_system.side_effect = state.UpdateError("rpmdb broken")
@@ -81,7 +94,7 @@ class AbandonRecoveryTests(RetryFixture):
         backend.confirm_trial.assert_not_called()
 
     def test_each_failed_check_keeps_block_and_recovery_armed(self):
-        checks = (backend.verify_files, recovery.validate_saved_recovery, backend.check_installed_system,
+        checks = (recovery.validate_saved_recovery, backend.check_installed_system,
                   backend.validate_boot, boot.validate_running_entry, backend.confirm_trial)
         for check in checks:
             with self.subTest(check=check):

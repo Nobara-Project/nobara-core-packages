@@ -768,7 +768,13 @@ def abandon_recovery(root: Path = STATE_DIR) -> None:
         capture_boot_diagnostics(state, "abandon-recovery-before")
         unusable = None
         try:
-            verify_files(job, state["files"])
+            try:
+                verify_files(job, state["files"])
+            except UpdateError as error:
+                # Nothing from the prepared job is replayed or installed here:
+                # the running system is checked on its own. Older updaters
+                # could remove the job's engine files (nobara-core-packages#181).
+                LOG.warning("%s The prepared update is not needed to keep the running system; continuing.", error)
             try:
                 validate_saved_recovery(state["recovery"], state["job"])
             except RecoveryUnusableError as error:
