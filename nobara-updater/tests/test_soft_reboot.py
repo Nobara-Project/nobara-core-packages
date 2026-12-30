@@ -296,7 +296,7 @@ class PlymouthSoftRebootTests(unittest.TestCase):
 class OfflineUnitTests(unittest.TestCase):
     def test_offline_mode_always_ends_even_if_the_worker_fails(self):
         unit = (SOURCE.parent / "data/nobara-updater-offline.service").read_text()
-        self.assertIn("ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || "
+        self.assertIn("ExecStartPost=-/bin/sh -c '/usr/libexec/nobara-update-worker restart || "
                       "{ [ ! -e /run/nobara-updater-poweroff ] || exec /usr/bin/systemctl --no-block poweroff; "
                       "exec /usr/bin/systemctl --no-block reboot; }'", unit)
         self.assertNotIn("ExecStartPost=/usr/bin/systemctl --no-block reboot", unit)

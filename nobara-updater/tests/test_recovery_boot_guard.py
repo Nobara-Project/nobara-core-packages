@@ -249,6 +249,33 @@ class RecoveryLoopTests(unittest.TestCase):
         backend.select_recovery.assert_called_once_with(self.layout)
         self.assertEqual(state.read_state(self.root)["status"], "recovering")
 
+    def test_finished_update_stopped_by_its_own_restart_is_left_alone(self):
+        # nobara-core-packages#192: the restart that ExecStartPost requests
+        # stops the offline unit, and OnFailure starts recovery.
+        state.write_state(self.root, self.saved, "awaiting-boot", installed_fingerprint="f" * 64,
+                          finalized_job=JOB)
+        before = (self.root / "state.json").read_text()
+        with patch.object(backend, "return_unchanged") as unchanged, \
+             patch.object(backend, "offline_boot", return_value=True):
+            self.assertFalse(backend.recover(self.root))
+            unchanged.assert_not_called()
+        backend.select_recovery.assert_not_called()
+        self.assertEqual((self.root / "state.json").read_text(), before)
+        # Without a snapshot it was marked interrupted, blocking updates.
+        state.write_state(self.root, dict(self.saved, recovery={}), "awaiting-boot", finalized_job=JOB)
+        self.assertFalse(backend.recover(self.root))
+        self.assertEqual(state.read_state(self.root)["status"], "awaiting-boot")
+
+    def test_failure_before_finalize_finished_is_still_recovered(self):
+        # awaiting-boot is written before the trial boot is armed; only the
+        # marker from finalize's last step means the installation finished.
+        for fields in (dict(), dict(finalized_job="b" * 32)):
+            with self.subTest(fields=fields):
+                backend.select_recovery.reset_mock()
+                state.write_state(self.root, dict(self.saved, **fields), "awaiting-boot")
+                self.assertTrue(backend.recover(self.root))
+                backend.select_recovery.assert_called_once_with(self.layout)
+
     def test_second_failed_boot_stops_and_reports_without_calling_it_successful(self):
         state.write_state(self.root, self.saved, "recovering", error="wrong kernel")
         self.attempt.mkdir(parents=True)

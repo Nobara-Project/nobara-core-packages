@@ -241,6 +241,17 @@ def os_release(path: Path = Path("/etc/os-release")) -> str:
     raise UpdateError(f"Cannot determine the installed release from {path}.")
 
 
+def installation_finished(state: dict) -> bool:
+    """Offline installation and validation ended; only the restart is left.
+
+    finalize records finalized_job as its last step. Stopping the offline
+    service after that, by the restart or shutdown it requested itself, is
+    not a failure and must never mark or roll back the update.
+    """
+    return (state.get("status") == "awaiting-boot" and bool(state.get("started"))
+            and bool(state.get("job")) and state.get("finalized_job") == state.get("job"))
+
+
 def status_message(state: dict) -> str:
     if state.get("recovery_retry_ready"):
         return "The saved recovery system is selected. Save your work and restart normally (sudo reboot); do not run another update until recovery is confirmed."

@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 import time
 
-from .update_state import STATE_DIR, UpdateError, atomic_json
+from .update_state import STATE_DIR, UpdateError, atomic_json, installation_finished
 from .update_origins import annotate_failure
 
 BOOT_REPORTS = Path("/boot/nobara-updater")
@@ -506,6 +506,11 @@ def record_service_failure(state: dict, phase: str, result: str, exit_code: str,
     if state.get("status") in {"complete", "recovered", "live-complete", "installer-complete"}:
         LOG.warning("Update already confirmed; service stopped during cleanup: %s (%s/%s).",
                     result, exit_code, exit_status)
+        return
+    if phase == "execute" and installation_finished(state):
+        # The restart or shutdown the service requested stops it, sometimes
+        # before its last command exits (nobara-core-packages#192).
+        LOG.info("The update finished; its service was stopped by the requested restart (%s).", result)
         return
     try:
         directory = report_directory(state)

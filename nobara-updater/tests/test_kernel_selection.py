@@ -211,6 +211,8 @@ class KernelWorkflowTests(unittest.TestCase):
         self.assertEqual(events, ["validate", "pin"])
         self.assertEqual(state.read_state(self.root)["boot_selection"], selection)
         self.assertEqual(state.read_state(self.root)["status"], "awaiting-boot")
+        # The last step marks the installation finished (#192)
+        self.assertTrue(state.installation_finished(state.read_state(self.root)))
         backend.SPLASH.start.assert_called_once_with(release_upgrade=False, percent=90)
         self.assertEqual(backend.announce.call_args.kwargs, {"percent": 100})
 

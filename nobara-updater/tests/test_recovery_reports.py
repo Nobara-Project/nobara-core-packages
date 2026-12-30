@@ -179,6 +179,14 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(report["recovered"])
         self.assertIn("result=oom-kill", report["error"])
 
+    def test_service_killed_before_finalize_finished_is_still_a_failure(self):
+        with patch.object(reports, "record_failure") as record:
+            reports.record_service_failure(dict(self.state, status="awaiting-boot"), "execute", "signal", "killed", "TERM")
+            # The confirm service has its own phase; the marker is the offline service's
+            reports.record_service_failure(dict(self.state, status="awaiting-boot", finalized_job=self.state["job"]),
+                                           "confirm", "signal", "killed", "TERM")
+        self.assertEqual(record.call_count, 2)
+
     def test_clean_or_confirmed_service_stop_does_not_create_failure(self):
         with patch.object(reports, "record_failure") as record, patch.object(reports, "capture_journal") as journal:
             for result in ("", "success", "exec-condition"):
@@ -186,6 +194,9 @@ class ReportTests(unittest.TestCase):
             for status in ("complete", "recovered"):
                 reports.record_service_failure(dict(self.state, status=status), "confirm", "timeout", "killed", "TERM")
             reports.record_service_failure(dict(self.state, started=False), "execute", "exec-condition", "exited", "1")
+            # #192: stopped by the restart it requested after finishing
+            finished = dict(self.state, status="awaiting-boot", finalized_job=self.state["job"])
+            reports.record_service_failure(finished, "execute", "signal", "killed", "TERM")
         record.assert_not_called()
         journal.assert_not_called()
         self.assertFalse(self.boot.exists())

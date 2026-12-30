@@ -22,7 +22,9 @@ ExecStart=/usr/libexec/nobara-update-worker execute
 # Soft reboot back to the updated system when its kernel and modules are the
 # ones running, else restart. Shut down instead if that was chosen for this
 # update. If the worker cannot decide, shut down or restart normally.
-ExecStartPost=/bin/sh -c '/usr/libexec/nobara-update-worker restart || { [ ! -e /run/nobara-updater-poweroff ] || exec /usr/bin/systemctl --no-block poweroff; exec /usr/bin/systemctl --no-block reboot; }'
+# "-": the requested restart or shutdown stops this unit, sometimes before
+# this command exits; that SIGTERM is no failure (nobara-core-packages#192).
+ExecStartPost=-/bin/sh -c '/usr/libexec/nobara-update-worker restart || { [ ! -e /run/nobara-updater-poweroff ] || exec /usr/bin/systemctl --no-block poweroff; exec /usr/bin/systemctl --no-block reboot; }'
 ExecStopPost=-/usr/libexec/nobara-update-worker offline-stopped
 TimeoutStartSec=infinity
 TimeoutStopSec=infinity

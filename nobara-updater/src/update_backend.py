@@ -23,7 +23,7 @@ from .update_origins import annotate_failure
 from .update_progress import OfflineProgress, PackageProgress
 from .update_state import (ACTIVE, STATE_DIR, TRIGGER, BootSpaceError, RecoveryUnusableError, UpdateError, atomic_json, file_digest,
                            in_installer_root, os_release, package_selection, read_state, rpm_fingerprint, status_message, update_lock,
-                           verify_files, write_state)
+                           verify_files, write_state, installation_finished)
 
 LOG = logging.getLogger(__name__)
 SPLASH = OfflineProgress()
@@ -1390,6 +1390,10 @@ def finalize(root: Path = STATE_DIR, *, installer: bool = False, live: bool = Fa
                     atomic_json(root / Path(PLASMA_LOGIN_MARKER).name, dict(display_manager="plasmalogin"))
                 except OSError:
                     LOG.warning("Could not record the Plasma Login migration.", exc_info=True)
+            if not live and not installer:
+                # Last step: from here on, the service being stopped by the
+                # restart it requests is expected (installation_finished).
+                write_state(root, state, status, finalized_job=state["job"])
         except Exception as error:
             if isinstance(switched, dict) and "plymouth-nobara" in switched:
                 # Boot images may not have been rebuilt: return to the old theme.
@@ -1438,6 +1442,14 @@ NO_ROLLBACK_FAILURE = (
 
 def recover(root: Path = STATE_DIR) -> bool:
     """Return True only when a guarded recovery restart is needed."""
+    if installation_finished(read_state(root)):
+        # OnFailure after the offline service was stopped by the restart or
+        # shutdown it requested itself (nobara-core-packages#192). The update
+        # finished: never mark it interrupted or select the saved system, and
+        # do not request another restart. The next boot confirms it.
+        LOG.info("The update had finished installing; its service was stopped by the requested restart. "
+                 "Nothing to recover.")
+        return False
     if not recover_locked(root):
         if offline_boot():
             # Nothing was installed, but nothing else ends offline mode: the
@@ -1487,6 +1499,9 @@ def return_unchanged(root: Path = STATE_DIR) -> None:
 def recover_locked(root: Path) -> bool:
     with update_lock(root):
         state = read_state(root)
+        if installation_finished(state):
+            LOG.info("The update had finished installing; nothing to recover.")
+            return False
         if state.get("status") in {"complete", "recovered", "live-complete"}:
             # A service timeout during optional cleanup must not roll back a
             # confirmed system, especially after its snapshot was retired.
