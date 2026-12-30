@@ -315,7 +315,12 @@ validated kernel as the normal default and clears the fallback. Installer
 updates and updates without recovery select the normal default directly.
 Pending overrides are cleared and GRUB environment changes are read back.
 When necessary, GRUB configuration is regenerated, syntax-checked, and replaced
-atomically, preserving other settings. A failed selection prevents completion.
+atomically, preserving other settings. That rewrite is `/boot/grub2/grub.cfg`
+only. A full `grub.cfg` on the EFI system partition is not a second copy of
+the menu: firmware would load it instead of the trial. The updater replaces
+that file with Fedora's chainload stub and saves the previous text as
+`grub.cfg.nobara-updater.bak`. Do not pass the EFI path to `grub2-mkconfig`.
+A failed selection prevents completion.
 
 The exact selected kernel is recorded in the update state. The automatic
 post-update reboot must start that kernel before startup confirmation can mark

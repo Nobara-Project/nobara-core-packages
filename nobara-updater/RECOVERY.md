@@ -149,6 +149,50 @@ Grub Customizer can turn this setting off.
 
 Stop using the GRUB editor afterwards, or it may turn the setting off again.
 
+### If firmware boots an old full EFI GRUB menu
+
+On a UEFI system the firmware starts `\EFI\fedora\shimx64.efi`, and GRUB
+reads the `grub.cfg` beside that binary. Fedora's copy is a short stub:
+it searches for the `/boot` filesystem and `configfile`s
+`/boot/grub2/grub.cfg`. The trial boot (`nobara_trial`, `next_entry`, and
+`# Nobara update fallback v1`) lives only in that real menu and in
+`/boot/grub2/grubenv`.
+
+`grub2-mkconfig -o /boot/efi/EFI/fedora/grub.cfg` replaces the stub with a
+full menu. Firmware then never reads the trial, `saved_entry` stays on the
+recovery kernel, and a finished upgrade rolls back. The same applies to
+`EFI/nobara/grub.cfg` when that file exists.
+
+When the updater arms a trial boot it repairs this, and only this. A file
+that is already a chainload stub is left byte for byte. A generated menu
+with no GRUB password is copied to `grub.cfg.nobara-updater.bak` beside it
+and replaced with the stub `gen_grub_cfgstub` would write, including
+`--root-dev-only`. A password (`password_pbkdf2` or `superusers`) is
+refused and left in place. The updater does not run `grub2-mkconfig` against
+the EFI path, and it does not replace `shimx64.efi` or `grubx64.efi`.
+
+The log line is:
+
+```
+Replaced /boot/efi/EFI/fedora/grub.cfg with the GRUB stub; previous config saved at /boot/efi/EFI/fedora/grub.cfg.nobara-updater.bak
+```
+
+If the next boot stops at a GRUB prompt, the previous menu is still that
+backup. From `grub>`:
+
+```
+configfile ($cmdpath)/grub.cfg.nobara-updater.bak
+```
+
+After the system is up, put it back with:
+
+```
+sudo cp -a -- /boot/efi/EFI/fedora/grub.cfg.nobara-updater.bak /boot/efi/EFI/fedora/grub.cfg
+```
+
+Do not point `grub2-mkconfig` at the EFI file. The only menu to regenerate
+is `/boot/grub2/grub.cfg`.
+
 ### If a swapfile blocks a Btrfs recovery snapshot
 
 The updater names swapfiles that are active or listed in `/etc/fstab` and belong
