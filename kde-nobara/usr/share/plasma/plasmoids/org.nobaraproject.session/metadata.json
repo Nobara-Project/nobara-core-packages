@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "gloriouseggroll@gmail.com",
+                "Name": "Thomas Crider"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Opens the screen to sleep, restart, shut down or log out",
+        "EnabledByDefault": true,
+        "Icon": "system-shutdown-symbolic",
+        "Id": "org.nobaraproject.session",
+        "License": "GPL-2.0-or-later",
+        "Name": "Nobara Session Button",
+        "Version": "1.0",
+        "Website": "https://nobaraproject.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

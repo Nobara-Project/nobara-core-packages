@@ -1,5 +1,6 @@
 """A rollback's failed root leaves its kernels on the shared /boot (#164)."""
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,35 @@ class RetireAbandonedKernelsTests(unittest.TestCase):
         self.assertEqual(boot.retire_abandoned_kernels(JOB), sorted(failed))
         self.assertEqual(self.removed, sorted(failed))
 
+    def test_versions_read_before_cleanup_still_retire_after_it_removed_the_archive(self):
+        failed = ["7.3.10-200.eac.nobara.fc44.x86_64", "7.3.10-200.nobara.fc44.x86_64"]
+        for version in failed:
+            self.disabled(version)
+            (self.boot / f"vmlinuz-{version}").write_text("k")
+            (self.boot / f"initramfs-{version}.img").write_text("i")
+        versions = boot.abandoned_kernel_versions(JOB)
+        self.assertEqual(versions, failed)
+        # prune_recovery removes /boot/nobara-updater/<job> with the archive
+        shutil.rmtree(self.boot / "nobara-updater" / JOB)
+        self.assertEqual(boot.retire_abandoned_kernels(JOB), [])
+        self.assertEqual(boot.retire_abandoned_kernels(JOB, versions), failed)
+        self.assertEqual(self.removed, failed)
+        # Generated images go even if kernel-install leaves them
+        self.assertFalse(any(self.boot.glob("initramfs-7.3.10-*")))
+
+    def test_unreachable_kernels_left_by_an_earlier_rollback_are_found(self):
+        orphan = "7.3.10-200.nobara.fc44.x86_64"
+        kept = {"entry": "7.3.3-200.nobara.fc44.x86_64", "modules": "7.3.2-200.nobara.fc44.x86_64",
+                "package": "7.3.1-200.nobara.fc44.x86_64"}
+        for version in (orphan, RUNNING, *kept.values(), "0-rescue-" + MACHINE):
+            (self.boot / f"vmlinuz-{version}").write_text("k")
+        (self.boot / "vmlinuz-link").symlink_to(self.boot / f"vmlinuz-{orphan}")
+        (self.boot / "loader/entries" / f"{MACHINE}-{kept['entry']}.conf").write_text(entry(kept["entry"]))
+        (self.modules / kept["modules"]).mkdir()
+        self.installed.add(kept["package"])
+        self.assertEqual(boot.retire_unreachable_kernels(), [orphan])
+        self.assertEqual(self.removed, [orphan])
+
     def test_kernels_this_root_still_uses_are_kept(self):
         kept = {"booted": RUNNING, "entry": "7.3.3-200.nobara.fc44.x86_64",
                 "modules": "7.3.2-200.nobara.fc44.x86_64", "package": "7.3.1-200.nobara.fc44.x86_64"}
@@ -124,11 +154,28 @@ class RecoveredCleanupTests(unittest.TestCase):
         return backend.read_state(self.root)
 
     def test_rollback_cleanup_retires_the_failed_roots_kernels_after_pruning_it(self):
+        # The disabled entries are read and saved before prune_recovery, which
+        # removes them with /boot/nobara-updater/<job>.
         calls = []
+        failed = ["7.3.10-200.nobara.fc44.x86_64"]
         backend.prune_recovery.side_effect = lambda *args, **kwargs: calls.append("prune")
-        with patch.object(backend, "retire_abandoned_kernels", side_effect=lambda job: calls.append(job)):
-            self.assertTrue(self.cleanup("recovered")["recovery_cleanup_complete"])
-        self.assertEqual(calls, ["prune", JOB])
+        with patch.object(backend, "abandoned_kernel_versions", side_effect=lambda job: calls.append("read") or failed), \
+             patch.object(backend, "retire_abandoned_kernels",
+                          side_effect=lambda job, versions: calls.append((job, versions))):
+            result = self.cleanup("recovered")
+        self.assertTrue(result["recovery_cleanup_complete"])
+        self.assertEqual(result["abandoned_kernels"], failed)
+        self.assertEqual(calls, ["read", "prune", (JOB, failed)])
+
+    def test_a_retried_cleanup_uses_the_list_saved_before_pruning(self):
+        state = dict(job=JOB, started=False, recovery={"created": True}, recovery_report=JOB,
+                     abandoned_kernels=["7.3.10-200.nobara.fc44.x86_64"])
+        write_state(self.root, state, "recovered")
+        with patch.object(backend, "abandoned_kernel_versions") as read, \
+             patch.object(backend, "retire_abandoned_kernels") as retire:
+            backend.cleanup_confirmed_update(self.root, dict(state, status="recovered"))
+        read.assert_not_called()
+        retire.assert_called_once_with(JOB, ["7.3.10-200.nobara.fc44.x86_64"])
 
     def test_completed_update_cleanup_leaves_kernels_alone(self):
         with patch.object(backend, "retire_abandoned_kernels") as retire:

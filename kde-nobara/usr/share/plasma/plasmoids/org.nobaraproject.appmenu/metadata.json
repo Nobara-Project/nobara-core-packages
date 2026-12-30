@@ -1,0 +1,24 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "gloriouseggroll@gmail.com",
+                "Name": "Thomas Crider"
+            }
+        ],
+        "Category": "Application Launchers",
+        "Description": "Nobara application menu, laid out like Tessel's",
+        "EnabledByDefault": true,
+        "Icon": "nobara-app-menu-icon",
+        "Id": "org.nobaraproject.appmenu",
+        "License": "GPL-2.0-or-later",
+        "Name": "Nobara Application Menu",
+        "Version": "1.0",
+        "Website": "https://nobaraproject.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.launchermenu"
+    ]
+}

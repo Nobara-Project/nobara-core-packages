@@ -1,0 +1,9 @@
+[Unit]
+Description=Match Papirus folder colours to the Nobara theme accent
+
+[Path]
+PathChanged=%h/.config/kdeglobals
+PathChanged=%h/.config/kdedefaults/plasmarc
+
+[Install]
+WantedBy=default.target

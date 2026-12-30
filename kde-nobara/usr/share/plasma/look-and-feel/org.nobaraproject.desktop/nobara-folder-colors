@@ -1,0 +1,269 @@
+#!/usr/bin/python3 -I
+"""Match Papirus folder colours to the KDE accent colour, per user.
+
+papirus-folders recolours folders by rewriting symlinks inside the icon
+theme, which for the system-wide theme needs root, and it only goes up to
+64x64, so large previews keep the old colour. Instead this keeps a
+small overlay in ~/.local/share/icons/<theme>/ holding only the folder
+icons, linked to the Papirus colour nearest the accent. Icon lookup reads
+~/.local/share/icons before /usr/share/icons, so the overlay wins and every
+other icon still comes from the system theme.
+
+nobara-folder-colors.path runs this whenever kdeglobals changes; it does
+nothing unless the accent's nearest colour changed. With another global
+theme, or a non-Papirus icon theme, it removes its overlay. It never changes
+a copy of the theme that it did not make.
+"""
+
+import colorsys
+import configparser
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share")
+CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")
+SYSTEM_DIRS = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+
+MARKER = ".nobara-folder-colors"
+# Multi-coloured or black/white variants never match an accent well.
+SKIP_COLORS = {"black", "white", "yaru", "adwaita"}
+
+
+def read_ini(path):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    try:
+        parser.read(path, encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        pass
+    return parser
+
+
+def setting(group, key):
+    """A kdeglobals value, falling back to the global theme's defaults."""
+    for path in (os.path.join(CONFIG, "kdeglobals"),
+                 os.path.join(CONFIG, "kdedefaults", "kdeglobals")):
+        ini = read_ini(path)
+        if ini.has_option(group, key):
+            return ini.get(group, key)
+    return None
+
+
+def nobara_theme_active():
+    plasmarc = read_ini(os.path.join(CONFIG, "kdedefaults", "plasmarc"))
+    return plasmarc.get("Theme", "name", fallback="") == "Nobara"
+
+
+def parse_rgb(value):
+    try:
+        parts = [int(p) for p in value.split(",")[:3]]
+    except (AttributeError, ValueError):
+        return None
+    return tuple(parts) if len(parts) == 3 else None
+
+
+def accent_color():
+    return (parse_rgb(setting("General", "AccentColor"))
+            or parse_rgb(setting("Colors:Selection", "BackgroundNormal")))
+
+
+def system_theme_dir(name):
+    for base in SYSTEM_DIRS:
+        path = os.path.join(base, "icons", name)
+        if os.path.isfile(os.path.join(path, "index.theme")):
+            return path
+    return None
+
+
+def oklab(rgb):
+    def linear(c):
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(c) for c in rgb)
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def folder_colors(theme_dir):
+    """Each Papirus folder colour and the main colour of its folder icon."""
+    places = os.path.join(theme_dir, "48x48", "places")
+    colors = {}
+    try:
+        names = os.listdir(places)
+    except OSError:
+        return colors
+    for name in names:
+        match = re.fullmatch(r"folder-([a-z]+)-documents\.svg", name)
+        if not match or match.group(1) in SKIP_COLORS:
+            continue
+        color = match.group(1)
+        icon = os.path.join(places, f"folder-{color}.svg")
+        if os.path.islink(icon) or not os.path.isfile(icon):
+            continue
+        with open(icon, encoding="utf-8", errors="replace") as f:
+            fills = re.findall(r"#([0-9a-fA-F]{6})\b", f.read())
+        best = None
+        for fill in fills:
+            rgb = tuple(int(fill[i:i + 2], 16) for i in (0, 2, 4))
+            _, sat, val = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+            score = sat * val
+            if best is None or score > best[0]:
+                best = (score, rgb)
+        if best:
+            colors[color] = best[1]
+    return colors
+
+
+def oklch(rgb):
+    lightness, a, b = oklab(rgb)
+    return lightness, math.hypot(a, b), math.atan2(b, a)
+
+
+def nearest_color(accent, colors):
+    l1, c1, h1 = oklch(accent)
+
+    def distance(rgb):
+        l2, c2, h2 = oklch(rgb)
+        # Accents from wallpapers are often darker than folder icons, so
+        # match mostly on hue, compare colourfulness relative to lightness,
+        # and let lightness itself count for little.
+        hue = 2 * math.sqrt(c1 * c2) * math.sin((h1 - h2) / 2)
+        colourfulness = c1 / max(l1, 0.01) - c2 / max(l2, 0.01)
+        return math.sqrt((0.1 * (l1 - l2)) ** 2 + 0.05 * colourfulness ** 2 + hue ** 2)
+
+    return min(colors, key=lambda c: distance(colors[c]))
+
+
+def places_dirs(theme_dir):
+    """The theme's places directories, from its index.theme, in which the
+    plain folder icons are symlinks to one colour (16x16 is a fixed icon)."""
+    index = read_ini(os.path.join(theme_dir, "index.theme"))
+    names = []
+    for key in ("Directories", "ScaledDirectories"):
+        for name in index.get("Icon Theme", key, fallback="").split(","):
+            name = name.strip()
+            if name.endswith("/places") and name not in names:
+                names.append(name)
+    return [n for n in names
+            if os.path.islink(os.path.join(theme_dir, n, "folder.svg"))]
+
+
+def color_links(places, color):
+    """Each plain folder icon name and the coloured icon it should show."""
+    links = {}
+    try:
+        names = os.listdir(places)
+    except OSError:
+        return links
+    for name in names:
+        for prefix in ("folder", "user"):
+            match = re.fullmatch(rf"{prefix}-{color}(-.+)?\.svg", name)
+            if not match:
+                continue
+            if os.path.isfile(os.path.join(places, name)):
+                links[f"{prefix}{match.group(1) or ''}.svg"] = name
+    return links
+
+
+def build_overlay(theme_dir, color, path):
+    os.makedirs(path)
+    os.symlink(os.path.join(theme_dir, "index.theme"), os.path.join(path, "index.theme"))
+    for name in places_dirs(theme_dir):
+        places = os.path.join(theme_dir, name)
+        links = color_links(places, color)
+        if not links:
+            continue
+        target_dir = os.path.join(path, name)
+        os.makedirs(target_dir)
+        for plain, colored in links.items():
+            os.symlink(os.path.realpath(os.path.join(places, colored)),
+                       os.path.join(target_dir, plain))
+    with open(os.path.join(path, MARKER), "w", encoding="utf-8") as f:
+        f.write(color + "\n")
+
+
+def notify_icons_changed():
+    try:
+        os.remove(os.path.join(CACHE, "icon-cache.kcache"))
+    except OSError:
+        pass
+    for group in range(6):
+        subprocess.run(["gdbus", "emit", "--session", "--object-path", "/KIconLoader",
+                        "--signal", "org.kde.KIconLoader.iconChanged", str(group)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def owned_overlays():
+    icons = os.path.join(DATA, "icons")
+    try:
+        names = os.listdir(icons)
+    except OSError:
+        return []
+    return [os.path.join(icons, n) for n in names
+            if os.path.isfile(os.path.join(icons, n, MARKER))]
+
+
+def remove_overlays(keep=None):
+    removed = False
+    for path in owned_overlays():
+        if path != keep:
+            shutil.rmtree(path, ignore_errors=True)
+            removed = True
+    return removed
+
+
+def main():
+    theme = setting("Icons", "Theme") or ""
+    theme_dir = system_theme_dir(theme) if theme.startswith("Papirus") else None
+    accent = accent_color()
+    colors = folder_colors(theme_dir) if theme_dir else {}
+
+    if not nobara_theme_active() or not accent or not colors:
+        if remove_overlays():
+            notify_icons_changed()
+        return 0
+
+    path = os.path.join(DATA, "icons", theme)
+    color = nearest_color(accent, colors)
+    if remove_overlays(keep=path):
+        notify_icons_changed()
+
+    marker = os.path.join(path, MARKER)
+    if os.path.lexists(path):
+        if not os.path.isfile(marker):
+            # Not ours: the user's own copy of the theme, or one another
+            # program keeps there (Tessel's dock links its own copies). Leave
+            # it alone; it hides the overlay, so folders keep its colours.
+            return 0
+        with open(marker, encoding="utf-8") as f:
+            if f.read().strip() == color:
+                return 0
+
+    new = f"{path}.nobara-new"
+    shutil.rmtree(new, ignore_errors=True)
+    build_overlay(theme_dir, color, new)
+    if os.path.lexists(path):
+        old = f"{path}.nobara-old"
+        shutil.rmtree(old, ignore_errors=True)
+        os.rename(path, old)
+        os.rename(new, path)
+        shutil.rmtree(old, ignore_errors=True)
+    else:
+        os.rename(new, path)
+    notify_icons_changed()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

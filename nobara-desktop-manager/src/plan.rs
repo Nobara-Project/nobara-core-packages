@@ -473,6 +473,10 @@ mod tests {
             "NetworkManager",
             "pipewire",
             "nobara-welcome",
+            "fuse-libs",
+            "fuse",
+            "fuse3-libs",
+            "google-noto-color-emoji-fonts",
         ] {
             assert!(is_protected(name, &BTreeSet::new(), &lists.protected), "{name} is not protected");
         }

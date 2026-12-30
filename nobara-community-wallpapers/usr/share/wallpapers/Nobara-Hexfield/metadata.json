@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Nobara Project"
+            }
+        ],
+        "Id": "Nobara-Hexfield",
+        "License": "GPL-2.0-only",
+        "Name": "Nobara Hexfield"
+    },
+    "X-KDE-PlasmaImageWallpaper-AccentColor": {
+        "Dark": "#6876f2",
+        "Light": "#4b58d6"
+    }
+}

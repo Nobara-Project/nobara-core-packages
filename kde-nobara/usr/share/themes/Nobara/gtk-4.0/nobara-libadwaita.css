@@ -1,0 +1,49 @@
+/* Nobara: libadwaita colours from the KDE colour scheme.
+ *
+ * KDE writes the active colour scheme (with its wallpaper accent and tint)
+ * to ~/.config/gtk-4.0/colors.css as Breeze's *_breeze colours, which
+ * libadwaita does not read. This maps libadwaita's named colours onto them,
+ * so libadwaita apps follow the Nobara colours and wallpaper matching.
+ * Imported from ~/.config/gtk-4.0/gtk.css by nobara-apply-theme.sh.
+ */
+
+@define-color accent_bg_color @theme_selected_bg_color_breeze;
+@define-color accent_fg_color @theme_selected_fg_color_breeze;
+@define-color accent_color @link_color_breeze;
+
+@define-color destructive_bg_color @error_color_breeze;
+@define-color destructive_fg_color @theme_selected_fg_color_breeze;
+@define-color destructive_color @error_color_breeze;
+@define-color success_bg_color @success_color_breeze;
+@define-color success_fg_color @theme_selected_fg_color_breeze;
+@define-color success_color @success_color_breeze;
+@define-color warning_bg_color @warning_color_breeze;
+@define-color warning_fg_color @theme_selected_fg_color_breeze;
+@define-color warning_color @warning_color_breeze;
+@define-color error_bg_color @error_color_breeze;
+@define-color error_fg_color @theme_selected_fg_color_breeze;
+@define-color error_color @error_color_breeze;
+
+@define-color window_bg_color @theme_bg_color_breeze;
+@define-color window_fg_color @theme_fg_color_breeze;
+@define-color view_bg_color @theme_base_color_breeze;
+@define-color view_fg_color @theme_text_color_breeze;
+
+@define-color headerbar_bg_color @theme_header_background_breeze;
+@define-color headerbar_fg_color @theme_header_foreground_breeze;
+@define-color headerbar_backdrop_color @theme_header_background_backdrop_breeze;
+@define-color headerbar_border_color @borders_breeze;
+
+@define-color sidebar_bg_color @theme_bg_color_breeze;
+@define-color sidebar_fg_color @theme_fg_color_breeze;
+@define-color sidebar_backdrop_color @theme_unfocused_bg_color_breeze;
+@define-color secondary_sidebar_bg_color @theme_bg_color_breeze;
+@define-color secondary_sidebar_fg_color @theme_fg_color_breeze;
+@define-color secondary_sidebar_backdrop_color @theme_unfocused_bg_color_breeze;
+
+@define-color dialog_bg_color @theme_bg_color_breeze;
+@define-color dialog_fg_color @theme_fg_color_breeze;
+@define-color popover_bg_color @theme_base_color_breeze;
+@define-color popover_fg_color @theme_text_color_breeze;
+@define-color thumbnail_bg_color @theme_base_color_breeze;
+@define-color thumbnail_fg_color @theme_text_color_breeze;

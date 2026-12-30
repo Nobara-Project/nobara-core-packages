@@ -106,12 +106,14 @@ impl Rig {
                  esac\nexit 0\n"
             ),
         );
-        // rpmkeys: every package is signed unless bad-signature names one
+        // rpmkeys: every package is signed unless bad-signature names one.
+        // Like rpm on a Russian system, it says "ОК" unless run untranslated.
         script(
             &bin.join("rpmkeys"),
             &format!(
-                "shift; for f in \"$@\"; do\n\
-                   if [ -e '{b}/bad-signature' ] && [ \"$(basename \"$f\")\" = \"$(cat '{b}/bad-signature')\" ]; then echo \"$f: digests SIGNATURES NOT OK\"; else echo \"$f: digests signatures OK\"; fi\n\
+                "case \"$LC_ALL\" in C|C.UTF-8) ok=OK ;; *) ok=ОК ;; esac\n\
+                 shift; for f in \"$@\"; do\n\
+                   if [ -e '{b}/bad-signature' ] && [ \"$(basename \"$f\")\" = \"$(cat '{b}/bad-signature')\" ]; then echo \"$f: digests SIGNATURES NOT OK\"; else echo \"$f: digests signatures $ok\"; fi\n\
                  done\n"
             ),
         );

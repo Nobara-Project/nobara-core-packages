@@ -1,0 +1,6 @@
+[Plugins]
+blurEnabled=true
+
+[Desktops]
+Number=4
+Rows=1

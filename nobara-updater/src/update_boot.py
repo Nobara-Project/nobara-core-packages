@@ -682,42 +682,94 @@ def reconcile_recovered_kernels(job: str, selected: str) -> None:
     os.sync()
 
 
-def retire_abandoned_kernels(job: str) -> list[str]:
-    """Remove the boot files of kernels only the failed update's root had.
+def abandoned_kernel_versions(job: str) -> list[str]:
+    """Kernel versions of the boot entries this recovery disabled.
 
-    reconcile_recovered_kernels disabled their entries but kept the images on
-    the shared /boot for diagnosis and other roots. Once recovery cleanup has
-    retired the failed root, nothing can boot them, and on a 1 GiB /boot they
-    block the next update (nobara-core-packages#164). Only kernels from this
-    job's disabled entries are considered, and only while no entry, module
-    tree or installed package of this root still uses them.
+    Read them before prune_recovery: it removes /boot/nobara-updater/<job>,
+    including the disabled entries, once no boot entry uses its images.
     """
     if not re.fullmatch(r"[a-f0-9]{32}", job):
         raise UpdateError("Invalid recovered update identifier.")
     archive = BOOT / "nobara-updater" / job / "disabled-entries"
     if archive.is_symlink() or not archive.is_dir():
         return []
+    versions = []
+    for path in sorted(archive.glob("*.conf")):
+        if path.is_symlink():
+            continue
+        found = re.findall(r"(?m)^version\s+(\S+)\s*$", path.read_text())
+        if len(found) == 1 and re.fullmatch(r"[A-Za-z0-9_.+~-]+", found[0]) and found[0] not in versions:
+            versions.append(found[0])
+    return versions
+
+
+def _remove_unused_kernels(versions) -> list[str]:
+    """Remove the boot files of kernels nothing on this root can boot or owns."""
     active = set()
     for path in (BOOT / "loader/entries").glob("*.conf"):
         active.update(re.findall(r"(?m)^version\s+(\S+)\s*$", path.read_text()))
     running = os.uname().release
     retired = []
-    for path in sorted(archive.glob("*.conf")):
-        if path.is_symlink():
-            continue
-        versions = re.findall(r"(?m)^version\s+(\S+)\s*$", path.read_text())
-        if len(versions) != 1 or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", versions[0]):
-            continue
-        version = versions[0]
-        if (version == running or version in active or version in retired
+    for version in versions:
+        if (not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version) or "rescue" in version
+                or version == running or version in active or version in retired
                 or (MODULES / version).exists() or (MODULES / version).is_symlink()):
             continue
         if subprocess.run(["rpm", "-q", "--whatprovides", f"kernel-uname-r = {version}"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             continue
         output(["kernel-install", "remove", version])
-        LOG.info("Removed the boot files of kernel %s, which only the failed update's root had.", version)
+        # Generated images belong to no package. Make sure they go too, as a
+        # kernel-install layout might not handle them.
+        for name in (f"initramfs-{version}.img", f"initramfs-{version}kdump.img"):
+            image = BOOT / name
+            if image.is_file() and not image.is_symlink():
+                image.unlink()
         retired.append(version)
+    return retired
+
+
+def retire_abandoned_kernels(job: str, versions=None) -> list[str]:
+    """Remove the boot files of kernels only the failed update's root had.
+
+    reconcile_recovered_kernels disabled their entries but kept the images on
+    the shared /boot for diagnosis and other roots. Once recovery cleanup has
+    retired the failed root, nothing can boot them, and on a 1 GiB /boot they
+    block the next update (nobara-core-packages#164). Only kernels from this
+    job's disabled entries are considered (versions, read with
+    abandoned_kernel_versions before cleanup removed them), and only while no
+    entry, module tree or installed package of this root still uses them.
+    """
+    if not re.fullmatch(r"[a-f0-9]{32}", job):
+        raise UpdateError("Invalid recovered update identifier.")
+    if versions is None:
+        versions = abandoned_kernel_versions(job)
+    retired = _remove_unused_kernels(versions)
+    for version in retired:
+        LOG.info("Removed the boot files of kernel %s, which only the failed update's root had.", version)
+    return retired
+
+
+def unreachable_boot_kernels() -> list[str]:
+    """Kernels with an image on /boot that nothing can boot or owns.
+
+    No boot entry offers them, this root has no module tree for them, and no
+    installed package provides them. A rollback before the fix for reading
+    its disabled entries in time left such kernels behind.
+    """
+    versions = []
+    for image in sorted(BOOT.glob("vmlinuz-*")):
+        version = image.name.removeprefix("vmlinuz-")
+        if image.is_file() and not image.is_symlink() and "rescue" not in version:
+            versions.append(version)
+    return versions
+
+
+def retire_unreachable_kernels() -> list[str]:
+    """Free /boot from kernels nothing can boot; used when an update lacks space."""
+    retired = _remove_unused_kernels(unreachable_boot_kernels())
+    for version in retired:
+        LOG.info("Removed the boot files of kernel %s: no boot entry, module tree or package uses it.", version)
     return retired
 
 

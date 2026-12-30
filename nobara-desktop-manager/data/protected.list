@@ -133,6 +133,15 @@ wireguard-tools
 cups
 cups-*
 sane-*
+# FUSE: AppImages need libfuse (fuse-libs), and fuse3 serves gvfs, sshfs,
+# rclone and container storage
+fuse
+fuse-*
+fuse3
+fuse3-*
+# The color emoji font: no desktop requires it, and without it browsers and
+# other apps show boxes for emoji
+google-noto-color-emoji-fonts
 flatpak
 flatpak-libs
 flatpak-selinux

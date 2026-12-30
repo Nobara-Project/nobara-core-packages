@@ -100,9 +100,19 @@ impl Env {
     }
 }
 
+/// A command whose output is read here runs untranslated: rpm translates
+/// "OK" (Russian "ОК"), so on a translated system every package looked
+/// unsigned and every switch stopped. Output shown to the user (dnf's
+/// transaction) keeps the user's language.
+pub fn untranslated(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE");
+    command
+}
+
 /// Runs a command and returns its standard output
 pub fn output(program: &Path, args: &[&str]) -> Result<String, String> {
-    let result = Command::new(program)
+    let result = untranslated(program)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -208,7 +218,7 @@ pub fn driver_owners(env: &Env) -> Result<BTreeSet<String>, String> {
     for chunk in files.chunks(400) {
         let mut args = vec!["-qf".to_string(), "--qf".to_string(), "%{NAME}\\n".to_string()];
         args.extend(chunk.iter().map(|path| path.display().to_string()));
-        let result = Command::new(&env.rpm)
+        let result = untranslated(&env.rpm)
             .args(&args)
             .stdin(Stdio::null())
             .output()
@@ -254,7 +264,7 @@ pub fn check_signatures(env: &Env, dir: &Path) -> Result<usize, String> {
     packages.sort();
     let mut bad = Vec::new();
     for chunk in packages.chunks(200) {
-        let result = Command::new(&env.rpmkeys)
+        let result = untranslated(&env.rpmkeys)
             .arg("--checksig")
             .args(chunk)
             .stdin(Stdio::null())

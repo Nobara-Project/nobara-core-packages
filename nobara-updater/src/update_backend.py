@@ -13,7 +13,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
+from .update_boot import INBOUND, inbound_kernel_versions, refresh_rescue_image, newest_updated_kernel, pin_kernel, kernel_entry, synchronize_boot_root, installed_boot_kernels, reconcile_recovered_kernels, retire_abandoned_kernels, abandoned_kernel_versions, retire_unreachable_kernels, module_tree_digest, ensure_grub_kernel, validate_grub_initramfs, eac_kernel
 from .update_power import low_battery
 from .update_autologin import prepare_soft_return
 from .update_recovery import create_recovery, probe_recovery, select_recovery, prune_recovery, trial_boot, consume_trial, confirm_trial, grub_environment, check_recovery_space, check_snapshot_swapfiles, restore_recovery_entry
@@ -1550,11 +1550,15 @@ def cleanup_confirmed_update(root: Path, state: dict) -> None:
                 write_state(root, state, "recovered", recovery_report=state["job"], failure_detail=report["error"])
         else:
             resolve_notice()
+        if state["status"] == "recovered" and "abandoned_kernels" not in state:
+            # prune_recovery removes the disabled entries listing them. Save
+            # the list first, so a cleanup retried on a later boot has it too.
+            write_state(root, state, "recovered", abandoned_kernels=abandoned_kernel_versions(state["job"]))
         prune_recovery(state.get("recovery", {}), state["job"], state_root=root)
         if state["status"] == "recovered":
             # The failed root is retired: its kernels' images only take /boot space
             try:
-                retire_abandoned_kernels(state["job"])
+                retire_abandoned_kernels(state["job"], state.get("abandoned_kernels", []))
             except Exception:
                 LOG.warning("Could not remove the failed update's kernel files from /boot; "
                             "remove them with kernel-install remove <version>.", exc_info=True)
@@ -1597,10 +1601,14 @@ def free_boot_space(packages, shortfall: int) -> list[str]:
     return free(packages, shortfall)
 
 
-def kernel_cleanup_allowed(state: dict) -> bool:
-    """No installation, recovery or boot trial depends on the installed kernels."""
+def kernel_cleanup_allowed(state: dict, *, recovered: bool = False) -> bool:
+    """No installation, recovery or boot trial depends on the installed kernels.
+
+    recovered also accepts a rolled-back system whose recovery cleanup is
+    complete (checked below); routine retention leaves such systems alone.
+    """
     status = state.get("status")
-    if status not in {"complete", "unchanged", "live-complete", "idle"} and not (
+    if status not in {"complete", "unchanged", "live-complete", "idle"} | ({"recovered"} if recovered else set()) and not (
             status == "failed" and not state.get("started")):
         return False
     if state.get("recovery", {}).get("created") and not state.get("recovery_cleanup_complete"):
@@ -1644,9 +1652,18 @@ def retain_kernels_once(root: Path, state: dict) -> None:
 def make_boot_room(previous: dict, error: BootSpaceError) -> bool:
     """Retire the kernels an update replaces when /boot cannot hold it; True if any went."""
     try:
-        if not kernel_cleanup_allowed(previous):
+        # The update being prepared needs the room, also right after a
+        # rollback, which is when unbootable kernels are left on /boot.
+        if not kernel_cleanup_allowed(previous, recovered=True):
             return False
-        return bool(free_boot_space(error.incoming, error.shortfall))
+        # Kernels nothing can boot go first, such as those a rollback left on
+        # /boot; then the kernels this update replaces, as few as still needed.
+        before = shutil.disk_usage("/boot").free
+        unreachable = retire_unreachable_kernels()
+        remaining = error.shortfall - (shutil.disk_usage("/boot").free - before)
+        if remaining <= 0:
+            return bool(unreachable)
+        return bool(free_boot_space(error.incoming, remaining)) or bool(unreachable)
     except Exception as failure:
         LOG.warning("Could not free /boot by retiring replaced kernels: %s", failure)
         return False

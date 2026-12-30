@@ -219,6 +219,7 @@ class PreparationCleanupTests(unittest.TestCase):
              patch.object(backend, "maintain_btrfs_root", return_value=True), \
              patch.object(backend, "check_installed_system"), \
              patch.object(backend, "free_boot_space", side_effect=lambda *a: events.append("room") or freed), \
+             patch.object(backend, "retire_unreachable_kernels", return_value=[]), \
              patch.object(backend, "policy", return_value={"prepare_attempts": 1, "live_updates": True,
                                                            "require_recovery": False,
                                                            "require_offline_recovery": False}), \
@@ -238,6 +239,42 @@ class PreparationCleanupTests(unittest.TestCase):
         events, result = self.prepare_with_shortfall([])
         self.assertEqual(events, ["plan", "room", "failed"])
         self.assertEqual(result["status"], "failed")
+
+
+class MakeBootRoomTests(unittest.TestCase):
+    """Kernels nothing can boot go before any kernel this update replaces."""
+    def setUp(self):
+        self.addCleanup(patch.stopall)
+        self.free = [100 * 1024**2]
+        patch.object(backend.shutil, "disk_usage", side_effect=lambda path: Mock(free=self.free[0])).start()
+        self.replaced = patch.object(backend, "free_boot_space", return_value=["7.3.1-201.nobara.fc44.x86_64"]).start()
+        patch.object(backend, "grub_environment", return_value={}).start()
+        patch.object(Path, "exists", return_value=False).start()
+        patch.object(Path, "is_symlink", return_value=False).start()
+        self.error = BootSpaceError("short", shortfall=200 * 1024**2, incoming=[("kernel-core", "k")])
+
+    def unreachable(self, freed):
+        def retire():
+            self.free[0] += freed
+            return ["7.3.10-200.nobara.fc44.x86_64"] if freed else []
+        return patch.object(backend, "retire_unreachable_kernels", side_effect=retire)
+
+    def test_unreachable_kernels_that_free_enough_spare_the_replaced_ones(self):
+        with self.unreachable(240 * 1024**2):
+            self.assertTrue(backend.make_boot_room({"status": "idle"}, self.error))
+        self.replaced.assert_not_called()
+
+    def test_replaced_kernels_cover_only_what_is_still_missing(self):
+        with self.unreachable(120 * 1024**2):
+            self.assertTrue(backend.make_boot_room({"status": "idle"}, self.error))
+        self.replaced.assert_called_once_with(self.error.incoming, 80 * 1024**2)
+
+    def test_a_recovered_system_frees_room_once_its_cleanup_is_complete(self):
+        recovered = {"status": "recovered", "recovery": {"created": True}}
+        with self.unreachable(240 * 1024**2) as retire:
+            self.assertFalse(backend.make_boot_room(recovered, self.error))
+            retire.assert_not_called()
+            self.assertTrue(backend.make_boot_room(dict(recovered, recovery_cleanup_complete=True), self.error))
 
 
 if __name__ == "__main__":

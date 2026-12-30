@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Nobara Project"
+            }
+        ],
+        "Category": "Windows and Tasks",
+        "Description": "Workspaces as dots, the current one a wider pill, like Tessel's bar",
+        "Icon": "virtual-desktops-symbolic",
+        "Id": "org.nobaraproject.workspaces",
+        "License": "GPL-2.0-or-later",
+        "Name": "Nobara Workspaces",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

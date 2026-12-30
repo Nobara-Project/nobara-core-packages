@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+    <kcfgfile name=""/>
+    <group name="General">
+        <entry name="icon" type="String">
+            <label>Icon of the panel button.</label>
+            <default>nobara-app-menu-icon</default>
+        </entry>
+        <entry name="favorites" type="StringList">
+            <label>Favorites used the first time the menu starts; after that Plasma's activity-aware favorites store keeps them.</label>
+            <default>org.dnf.AppCenter.desktop,preferred://browser,org.kde.dolphin.desktop,systemsettings.desktop,org.kde.konsole.desktop</default>
+        </entry>
+        <entry name="favoritesPortedToKAstats" type="Bool">
+            <label>Whether the favorites above have been moved into the favorites store.</label>
+            <default>false</default>
+        </entry>
+        <entry name="showSessionActions" type="Bool">
+            <label>Show the session and power actions under the categories.</label>
+            <default>true</default>
+        </entry>
+    </group>
+</kcfg>

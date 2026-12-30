@@ -1,0 +1,33 @@
+[kdeglobals][KDE]
+widgetStyle=Breeze
+
+[kdeglobals][General]
+ColorScheme=Nobara
+
+[kdeglobals][Icons]
+Theme=Papirus-Dark
+
+[plasmarc][Theme]
+name=Nobara
+
+[kcminputrc][Mouse]
+cursorTheme=breeze_cursors
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.breeze
+theme=Breeze
+
+[breezerc][Common]
+# Plasma 6.8 Breeze: no outline around windows
+OutlineEnabled=false
+OutlineIntensity=OutlineOff
+
+[breezerc][Style]
+# No tree lines beside items in file views
+ViewDrawTreeBranchLines=false
+
+[ksplashrc][KSplash]
+Theme=org.nobaraproject.desktop
+
+[Wallpaper]
+Image=Nobara-Hexfield

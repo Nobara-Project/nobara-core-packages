@@ -1,0 +1,8 @@
+[Common]
+# Plasma 6.8 Breeze: no outline around windows
+OutlineEnabled=false
+OutlineIntensity=OutlineOff
+
+[Style]
+# No tree lines beside items in file views
+ViewDrawTreeBranchLines=false

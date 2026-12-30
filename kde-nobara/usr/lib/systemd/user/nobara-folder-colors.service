@@ -1,0 +1,11 @@
+[Unit]
+Description=Match Papirus folder colours to the Nobara theme accent
+# kdeglobals can change several times in a row.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/plasma/look-and-feel/org.nobaraproject.desktop/nobara-folder-colors
+
+[Install]
+WantedBy=default.target
