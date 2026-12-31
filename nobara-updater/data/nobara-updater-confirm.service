@@ -1,6 +1,9 @@
 [Unit]
 Description=Verify startup after a Nobara system update
 After=local-fs.target display-manager.service
+# Only matters if something pulls this into the offline update boot: wait for
+# the installation, whose restart then cancels this job (rpm-sources#711).
+After=nobara-updater-offline.service
 OnFailure=nobara-updater-recovery.service
 ConditionPathExists=/var/lib/nobara-updater/state.json
 

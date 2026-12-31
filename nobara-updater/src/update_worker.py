@@ -74,6 +74,13 @@ def main():
         except Exception:
             logging.exception("Could not inspect stopped update service.")
         return 0
+    if args.action == "confirm" and backend.offline_boot():
+        # Another unit can pull multi-user.target, and with it this service,
+        # into the offline update boot. Confirming there fails on the update
+        # lock, and OnFailure recovery then stops the installation and rolls
+        # back (rpm-sources#711). The updated system confirms after restarting.
+        logging.info("This boot is installing the offline update; startup is confirmed after it restarts.")
+        return 0
     packages = None
     request_loaded = False
     try:

@@ -162,9 +162,31 @@ class SystemJournalTests(unittest.TestCase):
                     patch.object(worker, "read_state", return_value=self.state), patch.object(worker, "attach_log"), \
                     patch.object(worker, "capture_system_journal", side_effect=lambda s, p: events.append("journal-" + p)), \
                     patch.object(worker.backend, "confirm_boot", side_effect=lambda: events.append("validate")), \
-                    patch.object(worker.backend, "finalize", side_effect=lambda: events.append("validate")):
+                    patch.object(worker.backend, "finalize", side_effect=lambda: events.append("validate")), \
+                    patch.object(worker.backend, "offline_boot", return_value=False):
                 self.assertEqual(worker.main(), 0)
             self.assertEqual(events, expected)
+
+    def test_confirmation_pulled_into_the_offline_boot_does_nothing(self):
+        # rpm-sources#711: multi-user.target, and with it the confirm service,
+        # started during the installation. Its lock failure triggered recovery.
+        spec = importlib.util.spec_from_file_location("journal_worker_offline_test", SOURCE / "update_worker.py")
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        with patch.object(worker, "STATE_DIR", self.root / "worker"), \
+                patch.object(worker.sys, "argv", ["worker", "confirm"]), \
+                patch.object(worker.os, "geteuid", return_value=0), patch.object(worker.os, "umask"), \
+                patch.object(worker.logging, "basicConfig"), patch.object(worker, "RotatingFileHandler"), \
+                patch.object(worker, "read_state", return_value=self.state), \
+                patch.object(worker, "write_state") as write, patch.object(worker, "record_failure") as failure, \
+                patch.object(worker, "capture_system_journal") as journal, \
+                patch.object(worker.backend, "confirm_boot") as confirm, \
+                patch.object(worker.backend, "offline_boot", return_value=True):
+            self.assertEqual(worker.main(), 0)
+        confirm.assert_not_called()
+        journal.assert_not_called()
+        write.assert_not_called()
+        failure.assert_not_called()
 
 
 if __name__ == "__main__":
